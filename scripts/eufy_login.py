@@ -89,13 +89,21 @@ def ecdh_encrypt_password(password: str):
 
 
 def build_headers():
-    # Authoritative header set, from decompiling com.zhixin.zxnetworklib's
-    # HeaderBuilder/HeaderBuilderKt (the literal wire names) and the
-    # AuthHeaderRouting Ktor plugin that applies them per-request (see
-    # docs/findings.md, "Found and fixed..." 2026-11-30) -- NOT a guess.
-    # Earlier attempt was missing Unique-Sign/uid/sn/mcc/mnc/Model_type/
-    # Cache-Control entirely, and sent X-Request-Ts in milliseconds
-    # instead of seconds (PlatformKt.getCurTimeSec()).
+    # Authoritative header set. Field names/structure from decompiling
+    # com.zhixin.zxnetworklib's HeaderBuilder/HeaderBuilderKt + the
+    # AuthHeaderRouting Ktor plugin (docs/findings.md, "Found and fixed..."
+    # 2026-11-30). Exact-value corrections below came from a real captured
+    # request in work/magisk/mitm_capture3.flow (GET /v3/passport/params
+    # from the genuine app) -- this is the first time we've had ground
+    # truth for the *values*, not just the wire names:
+    #   - app_name is the literal string "eufy_care", NOT the package name.
+    #   - mnc/mcc are the literal string "null", not empty.
+    #   - sn is the literal string "unknown" when the device has none, not empty.
+    #   - User-Agent/Accept/Accept-Charset/Accept-Encoding were missing
+    #     entirely -- a bare `requests` client never sends these, and a
+    #     bot-management layer gating POST (login) more strictly than GET
+    #     (which passed even without them) is the likely explanation for
+    #     login_sec's persistent empty-body 403 even with a solved captcha.
     #
     # Per the interceptor: when there's no auth token (our case, pre-login),
     # Unique-Sign gets a fresh UUID and X-Auth-Token is NOT sent at all
@@ -103,24 +111,28 @@ def build_headers():
     # whether a token exists.
     return {
         "Content-Type": "application/json",
+        "Accept": "application/json",
+        "Accept-Charset": "UTF-8",
+        "Accept-Encoding": "gzip",
+        "User-Agent": "Ktor client",
         "Cache-Control": "no-cache",
         "os_type": "android",
-        "os_version": "34",
-        "phone_model": "Pixel",
+        "os_version": "29",
+        "phone_model": "Mi 9T",
         "country": "US",
         "uid": "",
-        "sn": "",
+        "sn": "unknown",
         "Model_type": "PHONE",
-        "app_name": "com.oceanwing.care.cam",
+        "app_name": "eufy_care",
         "openudid": uuid.uuid4().hex,
         "timezone": "UTC",
         "language": "en",
-        "mnc": "",
-        "mcc": "",
+        "mnc": "null",
+        "mcc": "null",
         "X-Request-Once": uuid.uuid4().hex,
         "X-Request-Ts": str(int(time.time())),
         "Unique-Sign": uuid.uuid4().hex,
-        "app_version": "5.4.0",
+        "app_version": "v2.2.5_3347",
         "net_type": "wifi",
         "ab_code": "US",
     }
