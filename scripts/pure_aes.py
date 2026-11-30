@@ -153,3 +153,67 @@ def aes128_ecb_decrypt(data: bytes, key: bytes) -> bytes:
     for i in range(0, len(data), 16):
         out += decrypt_block(data[i:i+16], w)
     return bytes(out)
+
+
+def _xor16(a: bytes, b: bytes) -> bytes:
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def aes128_cbc_encrypt_nopad(data: bytes, iv: bytes, key: bytes) -> bytes:
+    """CBC encrypt with no padding added -- caller must supply a
+    16-byte-multiple length already (matches Cipher.getInstance with
+    padding disabled / data pre-padded by the caller, as the Eufy app's
+    own getAlignData() does before calling into AES/CBC/PKCS5Padding --
+    see docs/findings.md's OldProductBleEncryptHelper writeup)."""
+    assert len(key) == 16 and len(iv) == 16
+    assert len(data) % 16 == 0
+    w = key_expansion(key)
+    out = bytearray()
+    prev = iv
+    for i in range(0, len(data), 16):
+        block = _xor16(data[i:i+16], prev)
+        enc = encrypt_block(block, w)
+        out += enc
+        prev = enc
+    return bytes(out)
+
+
+def aes128_cbc_decrypt_nopad(data: bytes, iv: bytes, key: bytes) -> bytes:
+    """CBC decrypt with no padding stripped -- see aes128_cbc_encrypt_nopad."""
+    assert len(key) == 16 and len(iv) == 16
+    assert len(data) % 16 == 0
+    w = key_expansion(key)
+    out = bytearray()
+    prev = iv
+    for i in range(0, len(data), 16):
+        block = data[i:i+16]
+        dec = decrypt_block(block, w)
+        out += _xor16(dec, prev)
+        prev = block
+    return bytes(out)
+
+
+def pkcs5_pad(data: bytes, block_size: int = 16) -> bytes:
+    pad_len = block_size - (len(data) % block_size)
+    return data + bytes([pad_len]) * pad_len
+
+
+def pkcs5_unpad(data: bytes) -> bytes:
+    pad_len = data[-1]
+    if pad_len < 1 or pad_len > 16 or data[-pad_len:] != bytes([pad_len]) * pad_len:
+        raise ValueError("bad PKCS5/PKCS7 padding")
+    return data[:-pad_len]
+
+
+def aes128_cbc_pkcs5_encrypt(data: bytes, iv: bytes, key: bytes) -> bytes:
+    """Standard javax.crypto 'AES/CBC/PKCS5Padding' encrypt, matching
+    a6.d.k() in the real app -- used for messages the real app pads with
+    PKCS5 itself (as opposed to OldProductBleEncryptHelper.getEncryptBytes,
+    which zero-pads to a 16-byte boundary *before* calling a6.d.k, so the
+    PKCS5 padding a6.d.k adds on top ends up being a full extra 16-byte
+    block of 0x10 bytes -- see getAlignData() in the findings writeup)."""
+    return aes128_cbc_encrypt_nopad(pkcs5_pad(data), iv, key)
+
+
+def aes128_cbc_pkcs5_decrypt(data: bytes, iv: bytes, key: bytes) -> bytes:
+    return pkcs5_unpad(aes128_cbc_decrypt_nopad(data, iv, key))
