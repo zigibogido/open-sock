@@ -34,6 +34,8 @@ import sys
 import time
 import uuid
 
+import hashlib
+
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives import padding as sym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -87,29 +89,80 @@ def ecdh_encrypt_password(password: str):
 
 
 def build_headers():
-    # Best-effort reconstruction of "Standard headers on every request"
-    # (docs/findings.md) -- exact real values for app_version/os_version/
-    # etc. were never captured (login itself was never caught live in
-    # any prior session). gtoken/x-auth-token don't exist yet pre-login.
+    # Authoritative header set, from decompiling com.zhixin.zxnetworklib's
+    # HeaderBuilder/HeaderBuilderKt (the literal wire names) and the
+    # AuthHeaderRouting Ktor plugin that applies them per-request (see
+    # docs/findings.md, "Found and fixed..." 2026-11-30) -- NOT a guess.
+    # Earlier attempt was missing Unique-Sign/uid/sn/mcc/mnc/Model_type/
+    # Cache-Control entirely, and sent X-Request-Ts in milliseconds
+    # instead of seconds (PlatformKt.getCurTimeSec()).
+    #
+    # Per the interceptor: when there's no auth token (our case, pre-login),
+    # Unique-Sign gets a fresh UUID and X-Auth-Token is NOT sent at all
+    # (not even empty) -- those two are mutually exclusive, picked by
+    # whether a token exists.
     return {
         "Content-Type": "application/json",
+        "Cache-Control": "no-cache",
         "os_type": "android",
         "os_version": "34",
         "phone_model": "Pixel",
         "country": "US",
-        "openudid": uuid.uuid4().hex,
+        "uid": "",
+        "sn": "",
+        "Model_type": "PHONE",
         "app_name": "com.oceanwing.care.cam",
+        "openudid": uuid.uuid4().hex,
         "timezone": "UTC",
         "language": "en",
-        "x-request-once": uuid.uuid4().hex,
-        "x-request-ts": str(int(time.time() * 1000)),
+        "mnc": "",
+        "mcc": "",
+        "X-Request-Once": uuid.uuid4().hex,
+        "X-Request-Ts": str(int(time.time())),
+        "Unique-Sign": uuid.uuid4().hex,
         "app_version": "5.4.0",
         "net_type": "wifi",
         "ab_code": "US",
     }
 
 
-def login(email: str, password: str, login_id: str = None):
+def key_by_unique_sign(unique_sign: str) -> bytes:
+    """com.zhixin.zxnetworklib.utils.EncryptUtil.getKeyByUniqueSign -- decompiled
+    from dexdump1_1.dex. unique_sign must encode to exactly 32 UTF-8 bytes
+    (a uuid4().hex always does)."""
+    b = unique_sign.encode("utf-8")
+    if len(b) != 32:
+        raise ValueError(f"unique_sign must be 32 UTF-8 bytes, got {len(b)}")
+    p1, p2, p3, p4 = b[0:13], b[13:21], b[21:24], b[24:32]
+    return hashlib.md5(p2 + p3 + p1 + p4).hexdigest().encode("utf-8")  # 32 bytes
+
+
+def decrypt_by_unique_sign(cipher_b64: str, unique_sign: str) -> bytes:
+    """EncryptUtil.decryptByUniqueSign: AES-256-CFB (full block, no padding),
+    IV = first 16 bytes of the decoded blob, ciphertext = the rest.
+    This is what `Encrypt-Algorithm: algorithm_second` response bodies use
+    (confirmed against a live passport/generate/captcha response -- see
+    docs/findings.md, 2026-11-30)."""
+    raw = base64.b64decode(cipher_b64)
+    iv, ct = raw[:16], raw[16:]
+    key = key_by_unique_sign(unique_sign)
+    decryptor = Cipher(algorithms.AES(key), modes.CFB(iv)).decryptor()
+    return decryptor.update(ct) + decryptor.finalize()
+
+
+def fetch_captcha(headers: dict):
+    """GET passport/generate/captcha, decrypt it with the same Unique-Sign
+    header this call sent, and return (captcha_id, png_bytes)."""
+    resp = requests.get(BASE_URL + "passport/generate/captcha", headers=headers, timeout=15)
+    resp.raise_for_status()
+    pt = decrypt_by_unique_sign(resp.json()["data"], headers["Unique-Sign"])
+    data = json.loads(pt)
+    data_url = data["item"]  # "data:image/png;base64,...."
+    png_b64 = data_url.split(",", 1)[1]
+    return data["captcha_id"], base64.b64decode(png_b64)
+
+
+def login(email: str, password: str, login_id: str = None, captcha_id: str = None, answer: str = None):
     app_public_key_hex, password_ct = ecdh_encrypt_password(password)
     body = {
         "transaction": uuid.uuid4().hex,
@@ -121,6 +174,10 @@ def login(email: str, password: str, login_id: str = None):
         "client_secret_info": {"public_key": app_public_key_hex},
         "enc": 0,
     }
+    if captcha_id:
+        body["captcha_id"] = captcha_id
+    if answer:
+        body["answer"] = answer
     resp = requests.post(BASE_URL + "passport/login_sec", json=body, headers=build_headers(), timeout=15)
     return resp
 
@@ -130,11 +187,22 @@ def main():
     parser.add_argument("--creds", default=os.path.join(os.path.dirname(__file__), "..", "work", "secrets", "eufy_creds.txt"))
     parser.add_argument("--login-id", help="login_id field, if different from email (unconfirmed what the real app sends here)")
     parser.add_argument("--save-token-to", help="path to write a gitignored env-style file with the resulting gtoken/x-auth-token")
+    parser.add_argument("--fetch-captcha-to", help="just fetch+decrypt a captcha PNG to this path and exit (no login attempt) -- a human needs to look at it and solve it")
+    parser.add_argument("--captcha-id", help="captcha_id from a prior --fetch-captcha-to run")
+    parser.add_argument("--answer", help="the solved captcha text, paired with --captcha-id")
     args = parser.parse_args()
+
+    if args.fetch_captcha_to:
+        captcha_id, png = fetch_captcha(build_headers())
+        with open(args.fetch_captcha_to, "wb") as f:
+            f.write(png)
+        print(f"captcha_id: {captcha_id}")
+        print(f"Saved PNG to {args.fetch_captcha_to} -- a human needs to solve it, then re-run with --captcha-id and --answer.")
+        return
 
     email, password = read_creds(args.creds)
     print(f"Logging in as {email[:2]}***@{email.split('@')[-1] if '@' in email else '***'} ...")
-    resp = login(email, password, args.login_id)
+    resp = login(email, password, args.login_id, args.captcha_id, args.answer)
     print(f"HTTP {resp.status_code}")
     # Never print the raw body if it might echo back password/token material in full;
     # print structure only.
