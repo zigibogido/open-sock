@@ -75,21 +75,22 @@ now-dead `3.141.175.104:8006` lead (superseded — this path doesn't need it).
 **Next priorities, in rough order, each with where a future session should
 start:**
 
-1. **Unlock the voice-prompt setting locally** (the one cloud-only setting
-   that's actually device-bound, not just app-UI state — see `docs/findings.md`
-   for why the others in that original group are believed to be phone-local
-   only). This runs into the same ECIES wall as the unfinished cloud-API
-   track: the scheme itself is fully reverse-engineered, only the account's
-   EC private key is missing, wrapped at rest in `shared_preference_security.xml`.
-   Separately, a from-scratch login attempt (`scripts/eufy_login.py`, needed
-   to test the base-volume write below without the live app) got the login
-   crypto itself fully working but hit a hard wall one level up: Eufy's
-   gateway rejects `passport/login_sec` outright, independent of payload
-   correctness, almost certainly a device-attestation check — see
-   `docs/findings.md`, 2026-11-30, for the full elimination of every other
-   candidate cause. Relevant if this cloud-API track is picked up again: a
-   scripted client probably can't get past that wall at all, live capture off
-   a real device is the only path left.
+1. **Replicate the base-volume cloud write** (`app/upload_devs_params` —
+   decompiled source confirms this is the call, same `param_type`/
+   `param_value` shape as the local protocol, just over HTTPS instead of
+   UDP). This is the actual remaining cloud-only target — **not** voice
+   prompts, which turned out to already be fully solved over the local LAN
+   protocol (`cmd 3516`'s low bits, "write verified" — see
+   `docs/protocol-findings.md`/`docs/params.md`; an older entry in
+   `docs/findings.md` wrongly lumped them in with the genuinely-cloud-only
+   settings, corrected 2026-12-01). The real blocker is the same ECIES/login
+   wall as the rest of the unfinished cloud-API track: the login crypto
+   itself (`passport/login_sec`) is fully reverse-engineered and implemented
+   (`scripts/eufy_login.py`), but Eufy's gateway rejects it outright,
+   independent of payload correctness, almost certainly a device-attestation
+   check — see `docs/findings.md`, 2026-11-30, for the full elimination of
+   every other candidate cause. A scripted client probably can't get past
+   that wall at all; live capture off a real device is the only path left.
    **Start with the cheap thing, not resuming the Frida fight**: a fresh
    `adb logcat -d | grep -iE 'ecdh|private|eccDecrypt|GetPrivateKey'` on a
    *plain unrooted* phone while the app does a cloud-settings action —
@@ -162,10 +163,14 @@ sock off/on the base, watch what changes) before this has a real condition.
   `scripts/ble_pairing_client.py`. Not yet wired into a minimal web-based
   pairing flow of its own (the BLE step still needs a real Bluetooth radio,
   separate from the server this web UI runs on).
-- A separate class of settings (voice prompts, notifications, device name,
+- A separate class of settings (app notification toggles, device name,
   time/timezone, volume) never touches this protocol at all — they're
   cloud-account-stored and go over `care-app.eufylife.com`'s still-unbroken
-  ECIES scheme. Out of scope for this repo; see `docs/findings.md`.
+  login/ECIES wall. Out of scope for this repo; see `docs/findings.md`.
+  (Voice prompts are **not** in this group — those are fully solved locally,
+  see `cmd 3516` above. App notification toggles specifically are also
+  unmapped on the write side, but moot without the official app, since they
+  only control what *it* displays.)
 
 ## Requirements
 
