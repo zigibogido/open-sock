@@ -1,4 +1,82 @@
-# Resume here (eufy app anti-tamper thread)
+# Resume here (2026-12-01 handover — BLE pairing + LAN control now fully working end-to-end)
+
+**Start here.** Headline result from this session: this project can now pair a
+factory-reset T8351 base from scratch — BLE only, zero cloud/TLS contact —
+and get full local LAN control working, using nothing but this repo's own
+code, no official app involved at any stage. See the "BLE pairing crypto
+confirmed end-to-end" through "LAN control channel needs BLE account-binding"
+entries below (all dated 2026-12-01) for the full byte-level story.
+`README.md`'s "Project goals" section has been updated to match.
+
+**What's confirmed and working, concretely:**
+- BLE pairing crypto is fully reverse-engineered *and live-tested* against
+  real hardware (not just passively decrypted from a capture): temp key =
+  `sha256(serial)[:16]`, IV = `serial`, session key = `appKey XOR devkey`,
+  AES-128-CBC+PKCS5, with a plain XOR-checksum trailer (ruled out CRC-8 via a
+  parameter sweep). All implemented in `scripts/ble_pairing_client.py`, which
+  now has the real `sendWifiPwd` schema (not the old guessed one).
+- Real message schemas confirmed by decryption for `msg_id` 1 (Wi-Fi creds),
+  3 (bare serial string, no JSON), 4 (`{account,sn,country_code}`), 5
+  (`{as_domain,time_zone}`).
+- **Completing `msg_id` 3/4/5 (account binding) is required before the
+  base's LAN/PPCS control port responds at all** — joining Wi-Fi alone isn't
+  enough. This was the missing piece behind `work/open-sock`'s original
+  "pairing not yet investigated" note, and the reason a first live write
+  attempt got total silence despite the base being pingable.
+- Live-verified a real `cmd 3515` (brightness) write via
+  `work/open-sock/scripts/standalone_client.py`, confirmed by telemetry
+  readback (`9` → `5`), with zero official-app involvement anywhere in the
+  chain (pairing or control).
+- **No real Bluetooth hardware exists in this sandbox**, and the test
+  phone's Android Bluetooth stack isn't BlueZ-compatible, so `bleak` can't
+  run against either. The live BLE tests used a hand-built minimal Android
+  app instead (plain `BluetoothGatt`, no UI, driven via `adb shell am
+  broadcast`) — full source and the from-scratch build pipeline (official
+  Android cmdline-tools + `javac`/`d8`/`aapt`, no Gradle) are in the "Live
+  test against the real base" entry below. That app only ever existed in
+  this session's scratchpad, not checked into any repo — rebuild it from
+  that entry if another live BLE test is needed, or get `bleak` running
+  against any ordinary BlueZ-capable Linux/Mac/Windows machine instead (the
+  much easier path now that the protocol itself is proven correct).
+- **The base's BLE pairing-mode advertising window only opens when its
+  physical button is held for ~2 seconds** (it beeps) — confirmed it does
+  *not* advertise connectably during normal idle operation, even with the
+  official app actively open. User-discovered this session, not something
+  found in any decompile.
+
+**Three concrete open questions for next session**, all raised directly by a
+"what would a public/independent app need from the end user" discussion —
+none of these need re-deriving anything above, just one more live test each:
+1. **Is the `account` field actually validated by the base against anything
+   real, or does it accept an arbitrary value?** This session reused the
+   real Eufy account hash from the account that originally paired this
+   device; never tried a made-up one. If arbitrary values work, a public
+   app wouldn't need real Eufy-account involvement for this field at all.
+   Test: redo the live pairing flow with a random 40-hex string in `msg_id`
+   4's `account` field and see if the LAN control port still unlocks
+   identically.
+2. **Is the base's serial number broadcast in its own BLE advertisement
+   data** (manufacturer-specific or service data), or does it only ever need
+   to come from the device's physical label? This session's BLE scanning
+   only logged address/RSSI/connectable, never inspected the actual
+   advertisement payload (`ScanResult.getScanRecord()`). If the serial's in
+   there, a pairing app wouldn't need to ask the user for it — just hold the
+   button and scan. Test: log the scan record's raw bytes during the base's
+   advertising window and check for the serial or anything resembling it.
+3. **(Lower confidence, not investigated at all)**: whether the `as_domain`
+   field (`https://care-app.eufylife.com`) is ever actually contacted or
+   checked by the base, or just stored inertly. Relevant to whether a public
+   app needs a real-looking domain string there or can use a placeholder.
+
+**Also still open from earlier in this project** (lower priority given the
+above): the cloud-API `login_sec`/ECIES track (gateway rejects
+`passport/login_sec` independent of payload; the anti-tamper timing race for
+a live TLS capture never caught it) — unrelated to the BLE/LAN work above;
+see the dated entries further below if picking that back up instead.
+
+---
+
+# Older context (eufy app anti-tamper thread)
 
 - **CORRECTION: `param_type 3519`'s packed-string order was wrong (2026-11-22)** — the very first discovery entry below ("Bulk params dump") and everywhere since documented the order as `hr_warning_up-hr_dangerous_up-hr_warning_down-hr_dangerous_down,...`. **The first two positions are actually swapped**: real order is `hr_dangerous_up-hr_warning_up-hr_warning_down-hr_dangerous_down,o2_warning_down-o2_dangerous_down,hr_advance_enable-oxy_advance_enable`. Found while matching the web UI's HR alert card to the app's real control (user reported the app's own UI exposes only a 40-100/120-250 range, prompting a cross-check): sent `hr_warning_up=199` and `hr_dangerous_up=230` as distinct, isolated test values and read back `230-199-...` — i.e. position 1 held the *dangerous* value and position 2 held the *warning* value, the reverse of what every prior entry assumed. Confirmed reproducible across three separate isolated-field writes, not a one-off. The remaining positions (`hr_warning_down-hr_dangerous_down,o2_warning_down-o2_dangerous_down,hr_advance_enable-oxy_advance_enable`) checked out correctly. **Practical impact**: this means the web UI (and potentially prior reasoning in this log) had the "warning" and "danger" high-threshold values swapped when reading the device back — e.g. what looked like `hr_dangerous_up` in earlier readbacks was actually `hr_warning_up` and vice versa. Fixed in `scripts/web/index.html`'s parsing and in `docs/protocol-findings.md`'s command catalog; the device itself was restored to its real pre-test values (`250-250-100-80,90-80,1-1`) afterward. Worth a sanity check if any other code/notes assumed the old (wrong) order.
 
