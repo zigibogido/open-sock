@@ -87,6 +87,16 @@ def frame_message(payload: bytes, msg_id: int) -> bytes:
     """Build the 8-byte header + payload, matching captures of the form
     `ff 09 <len:u16-LE> 01 00 <msg_id> c0 <payload>` for app->device writes.
     `len` is the TOTAL frame length including this 8-byte header.
+
+    KNOWN GAP (2026-12-01): every real captured payload is exactly
+    ciphertext_len + 1 bytes -- there's a 1-byte trailer after the AES
+    ciphertext that isn't part of it (confirmed by successfully
+    decrypting real captures after stripping it). Not yet identified
+    (tried XOR-all and sum-of-bytes checksums against the real
+    ciphertext bytes -- neither matches, so it's not that simple).
+    This function does NOT append one, so a frame built with it is
+    missing whatever the device expects there -- fine for offline
+    decrypt work, NOT yet sufficient to actually write to a real device.
     """
     total_len = 8 + len(payload)
     header = (
@@ -206,9 +216,16 @@ class OldProductBleSession:
         self.aes_key = bytes(a ^ b for a, b in zip(self.app_gen_key, dev_key))
         return self.aes_key
 
-    def build_send_wifi_pwd_frame(self, ssid: str, psk: str, encr: int = 4, key_mgmt: int = 6) -> bytes:
+    def build_send_wifi_pwd_frame(self, ssid: str, psk: str, security: str = "WPA2PSK/AES") -> bytes:
+        """Schema confirmed 2026-12-01 by decrypting a real capture: the
+        real message has no `opId` envelope at all, just these bare
+        fields (`enable`/`scanlist_num`/`bssid`/`rssi` are present in the
+        real capture too but appear to just be scan-result passthrough
+        fields the app echoes back, not required for a fresh send --
+        untested whether the device accepts them omitted/defaulted)."""
         payload = self.encrypt_json(
-            {"opId": OPID_SEND_WIFI_PWD, "ssid": ssid, "psk": psk, "encr": encr, "key_mgmt": key_mgmt}
+            {"bssid": "", "enable": 1, "password": psk, "rssi": -38,
+             "scanlist_num": -1, "security": security, "ssid": ssid}
         )
         return frame_message(payload, self._next_msg_id())
 
