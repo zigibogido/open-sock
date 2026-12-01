@@ -58,9 +58,11 @@ Captured via Android's built-in HCI snoop log during a factory-reset pairing.
 - Frame format: `ff 09 | len:u16le (whole frame) | 01 00 (phone→base) / 01 30
   (base→phone) | msg_id | c0 | payload`.
 - Payloads are high-entropy (encrypted) over this channel; same-kind messages
-  share a short byte prefix. This BLE-level encryption was never cracked —
-  it didn't need to be, since the useful data is all reachable over the LAN
-  UDP protocol below instead.
+  share a short byte prefix. **Originally left uncracked** since the useful
+  data is all reachable over the LAN UDP protocol below instead — **this was
+  later fully reverse-engineered anyway** (needed for from-scratch pairing,
+  not for day-to-day use); see "Update 2026-11-30" at the bottom of this
+  document.
 - Provisioning (sending the home Wi-Fi SSID/password to the base) happens
   entirely over this same BLE channel, as an encrypted write — there's no
   temporary Wi-Fi access point involved, unlike some other Eufy product
@@ -267,5 +269,36 @@ Earlier same-day entry above (toggle-order guess: 0x300/0x400/0x1000/0x2000) is 
 - Sock not worn correctly on/off: xor 0x04.
 - Sock low battery on/off: xor 0x10.
 - The upper bits 0x300 and 0x2000 (set in the baseline dump) never moved across all 8 toggles.
+
+## Update 2026-11-30: BLE pairing encryption fully recovered
+
+Revisited the "never cracked" BLE channel above — motivated by wanting to
+pair a brand-new base without the official app (`README.md` priority 1),
+which needs *sending* a BLE write (Wi-Fi credentials), not just reading.
+Found the responsible class via a dynamic DEX dump
+(`OldProductBleEncryptHelper`, see `docs/findings.md` 2026-11-30 for the full
+derivation) and recovered the whole scheme — no live device needed to work
+this part out, only to calibrate the transport framing afterward:
+
+- **Temp key bootstrap**: `SHA-256(device serial)`, used only to encrypt the
+  initial key-exchange messages.
+- **Key exchange**: phone sends a random "app key" (opId 27, weak RNG — not
+  cryptographically relevant here since it's just one half of a session key
+  the base also contributes to), base replies with its own "dev key" (opId
+  28), both under the temp key.
+- **Session key**: XOR of the app key and dev key bytes.
+- **Message cipher**: AES-128-CBC/PKCS5Padding, IV = the device serial bytes
+  (same value as the temp-key input).
+- **Wi-Fi provisioning**: `sendWifiPwd`, opId 14, payload
+  `{ssid, psk, encr, key_mgmt}`, encrypted the same way once the session key
+  is established.
+
+Implemented end-to-end in `scripts/ble_pairing_client.py`
+(`OldProductBleSession`), including the `ff 09 ...` frame
+encode/decode. **Not yet calibrated against a real base** — the transport
+framing in that script was reconstructed from the capture structure
+documented above, not from decompiled source, so treat it as needing a live
+test (`--scan`/handshake-only mode first) before trusting a real
+`--ssid`/`--psk` write.
 
 So the app's four base-alert toggles map onto the **same low bits already in `PROMPT_MASKS`** (hr=0x03, worn=0x04, battery=0x10, sock=0x20) — there is no separate "push" bit group for these four alerts. `set_prompt` now only exposes these four masks; `push_hr`/`push_worn`/`push_battery`/`push_sock` were removed from the code. What the 0x300/0x2000 upper bits (and the rest of the field) actually do is still unknown. See `work/base_alerts_poll.log` for the raw trace.

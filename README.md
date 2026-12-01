@@ -54,29 +54,45 @@ need the base to reach the internet at all.
 **Next priorities, in rough order, each with where a future session should
 start:**
 
-1. **Pair a base without ever touching Eufy's cloud.** The blocker isn't the
-   BLE Wi-Fi provisioning step (already understood, see the BLE pairing
-   capture below) — it's that the base won't commit its Wi-Fi credentials to
-   flash until cloud account-binding (real TLS to `care-app.eufylife.com`,
-   cert the device trusts + Eufy's real backend) completes. Confirmed by a
-   real isolated-network pairing attempt (`docs/findings.md`, "Deepnest
-   pairing experiment") — see that entry for the full story, including a
-   **new, not-yet-explored lead**: a separate plaintext UDP check-in
-   (`3.141.175.104:8006`, the base's serial sent every 10s pre-pairing) that's
-   a much more tractable target than the TLS layer. **Start there**: capture
-   that channel's *reply* during a real (internet-connected) pairing — if the
-   base's "am I registered" state is satisfied by something on this channel
-   rather than requiring the full TLS flow to also succeed, that's a far
-   smaller thing to replicate than faking Eufy's real cloud. If that's a dead
-   end, the next escalation is the base's own UART pads (TXD/RXD/3V3/GND near
-   the SPI flash, still never used) — firmware-level access to see the actual
-   pairing state machine, rather than guessing from the network side.
+1. **Pair a base without ever touching Eufy's cloud.** The BLE Wi-Fi
+   provisioning step itself is now fully understood — its encryption was
+   originally left uncracked (see "BLE pairing capture" in
+   `docs/protocol-findings.md`), but was later fully reverse-engineered
+   (AES-128-CBC with a serial-derived temp key and an XOR'd session key; see
+   that doc's "Update 2026-11-30" section and `scripts/ble_pairing_client.py`,
+   which implements `sendWifiPwd` end-to-end — not yet calibrated against a
+   real base, that script's transport framing still needs a live test). The
+   real blocker is downstream of that: the base won't commit its Wi-Fi
+   credentials to flash until cloud account-binding (real TLS to
+   `care-app.eufylife.com`, cert the device trusts + Eufy's real backend)
+   completes. Confirmed by a real isolated-network pairing attempt
+   (`docs/findings.md`, "Deepnest pairing experiment") — see that entry for
+   the full story, including a **new, not-yet-explored lead**: a separate
+   plaintext UDP check-in (`3.141.175.104:8006`, the base's serial sent every
+   10s pre-pairing) that's a much more tractable target than the TLS layer.
+   **Start there**: capture that channel's *reply* during a real
+   (internet-connected) pairing — if the base's "am I registered" state is
+   satisfied by something on this channel rather than requiring the full TLS
+   flow to also succeed, that's a far smaller thing to replicate than faking
+   Eufy's real cloud. If that's a dead end, the next escalation is the base's
+   own UART pads (TXD/RXD/3V3/GND near the SPI flash, still never used) —
+   firmware-level access to see the actual pairing state machine, rather than
+   guessing from the network side.
 2. **Unlock the voice-prompt setting locally** (the one cloud-only setting
    that's actually device-bound, not just app-UI state — see `docs/findings.md`
    for why the others in that original group are believed to be phone-local
    only). This runs into the same ECIES wall as the unfinished cloud-API
    track: the scheme itself is fully reverse-engineered, only the account's
    EC private key is missing, wrapped at rest in `shared_preference_security.xml`.
+   Separately, a from-scratch login attempt (`scripts/eufy_login.py`, needed
+   to test the base-volume write below without the live app) got the login
+   crypto itself fully working but hit a hard wall one level up: Eufy's
+   gateway rejects `passport/login_sec` outright, independent of payload
+   correctness, almost certainly a device-attestation check — see
+   `docs/findings.md`, 2026-11-30, for the full elimination of every other
+   candidate cause. Relevant if this cloud-API track is picked up again: a
+   scripted client probably can't get past that wall at all, live capture off
+   a real device is the only path left.
    **Start with the cheap thing, not resuming the Frida fight**: a fresh
    `adb logcat -d | grep -iE 'ecdh|private|eccDecrypt|GetPrivateKey'` on a
    *plain unrooted* phone while the app does a cloud-settings action —
@@ -276,6 +292,13 @@ The server listens on localhost by default and has no authentication unless `EUF
   finished local-protocol result above). Mentioned here for completeness;
   `docs/protocol-findings.md` is the one to read for the actual, working
   local protocol this README describes.
+- `docs/params.md` — the full 78-entry bulk-params table (every `param_type`
+  seen in the device's own dump), one row per ID with a confidence rating.
+  56 of the 66 originally-`Unknown` rows now have a name pulled straight
+  from the app's own `CommandType.java` constants (e.g. `1230` →
+  `APP_CMD_SET_DEV_SPEAKER_VOLUME`) — a strong hint for what each field
+  means, but **not** a behaviorally-verified meaning the way the `High`/
+  `Medium` confidence rows in the "Known commands" table below are.
 - `scripts/standalone_client.py` — a working, dependency-free (pure Python,
   no pip packages) standalone client. Runs on the paired phone itself (e.g.
   via Termux) and independently discovers the base, completes the handshake,
@@ -350,7 +373,7 @@ f1 d0 <total_len:u16be> d1 00 <msgid:u16be> 58 5a 59 48 <12-byte subtype> <AES-1
 | 3546 | phone → base | **write verified** | `{"mode":0\|1}` | Working Mode: `0` = Standard, `1` = Mute. |
 | 3509 | phone → base | read only so far | `{"bindStatus","birthdate","child_id","gender","height","name","race","weight"}` | Child/baby profile (the "Me → Child profile" screen). Contains personal info by design. |
 | 1201 | phone → base | read only, purpose unclear | `{"time_out":N,"user_name":"..."}` | Seen fired automatically, not tied to a specific UI action; may be account/session-related rather than a device setting. |
-| — (bulk params dump) | base → phone | read only | `{"params":[{"dev_type","param_type","param_value"}, ...],"main_sw_version","sec_sw_version"}` | Fragmented across multiple ~1032-byte packets + a short terminator. 77 params observed. `param_type 3519` is the packed form of the `cmd 3519` thresholds; `param_type 1176` is the base's LAN IP; `param_type 1296` is the region code. Use this to verify a write actually took effect — read the relevant `param_type` back rather than trusting the ack alone. |
+| — (bulk params dump) | base → phone | read only | `{"params":[{"dev_type","param_type","param_value"}, ...],"main_sw_version","sec_sw_version"}` | Fragmented across multiple ~1032-byte packets + a short terminator. 77 params observed. `param_type 3519` is the packed form of the `cmd 3519` thresholds; `param_type 1176` is the base's LAN IP; `param_type 1296` is the region code. Use this to verify a write actually took effect — read the relevant `param_type` back rather than trusting the ack alone. See `docs/params.md` for the full table of every ID seen, including the 56 since-named-but-unverified rows. |
 
 A command's JSON field name doesn't necessarily match the closest-looking
 `param_type` number in the bulk dump — confirm any new mapping by diffing the
