@@ -1,12 +1,14 @@
 # open-sock
 
 Reverse-engineering the eufy Baby Smart Sock (T8340) and its base (T8351) so the
-device can be used without the official app — read telemetry, understand
-settings, and (in progress) send commands directly.
+device can be used without the official app at any stage — pairing, reading
+telemetry, and sending commands directly.
 
-**Status: full app-independent read AND write access is working end-to-end** —
-a standalone client reads live sock telemetry and successfully changes base
-settings, with the official app completely closed throughout.
+**Status: full app-independent pairing, read, AND write access is working
+end-to-end** — a standalone client can pair a factory-reset base from
+scratch (BLE Wi-Fi provisioning + account binding, no cloud TLS involved at
+all), then read live sock telemetry and change base settings — all with the
+official app completely closed throughout, proven against real hardware.
 
 ## TL;DR
 
@@ -45,40 +47,35 @@ settings, with the official app completely closed throughout.
 
 ## Project goals
 
-**Done:** full app/cloud-independent read + write over the local LAN protocol
-(telemetry, brightness, movement threshold, HR/SpO2 thresholds, working
-mode), a self-hosted HTTP API + web UI with history charts, and confirmation
-(via a real isolated-network experiment) that day-to-day LAN control doesn't
-need the base to reach the internet at all.
+**Done:** full app/cloud-independent pairing (from a factory-reset base,
+over BLE only — no cloud TLS contact needed at all) and read + write over the
+local LAN protocol (telemetry, brightness, movement threshold, HR/SpO2
+thresholds, working mode), a self-hosted HTTP API + web UI with history
+charts, and confirmation (via a real isolated-network experiment) that
+day-to-day LAN control doesn't need the base to reach the internet at all.
+
+Pairing turned out simpler than this project originally assumed: the BLE
+Wi-Fi provisioning step's encryption is AES-128-CBC with a serial-derived
+temp key and an XOR'd session key (`scripts/ble_pairing_client.py` implements
+the full handshake and is now confirmed working live, not just on paper).
+**The earlier assumption that cloud account-binding (real TLS to
+`care-app.eufylife.com`) gates the base committing its Wi-Fi credentials was
+wrong** — a from-scratch BLE client completed the Wi-Fi write, and the base
+joined the real network, with zero cloud contact. The *local* LAN/PPCS
+control service (the one this README is mainly about) turned out to need one
+more thing, also BLE-only: the account-binding messages the official app
+sends right after Wi-Fi provisioning (serial, account hash, domain/timezone)
+— skip those and the base is online but its LAN control port stays silent;
+send them and it answers on the very next discovery attempt. See
+`docs/findings.md`'s 2026-12-01 entries for the full byte-level story,
+including the still-unsolved small stuff (an unidentified 1-byte trailer
+turned out to be a plain XOR checksum, not worth re-deriving) and the
+now-dead `3.141.175.104:8006` lead (superseded — this path doesn't need it).
 
 **Next priorities, in rough order, each with where a future session should
 start:**
 
-1. **Pair a base without ever touching Eufy's cloud.** The BLE Wi-Fi
-   provisioning step itself is now fully understood — its encryption was
-   originally left uncracked (see "BLE pairing capture" in
-   `docs/protocol-findings.md`), but was later fully reverse-engineered
-   (AES-128-CBC with a serial-derived temp key and an XOR'd session key; see
-   that doc's "Update 2026-11-30" section and `scripts/ble_pairing_client.py`,
-   which implements `sendWifiPwd` end-to-end — not yet calibrated against a
-   real base, that script's transport framing still needs a live test). The
-   real blocker is downstream of that: the base won't commit its Wi-Fi
-   credentials to flash until cloud account-binding (real TLS to
-   `care-app.eufylife.com`, cert the device trusts + Eufy's real backend)
-   completes. Confirmed by a real isolated-network pairing attempt
-   (`docs/findings.md`, "Deepnest pairing experiment") — see that entry for
-   the full story, including a **new, not-yet-explored lead**: a separate
-   plaintext UDP check-in (`3.141.175.104:8006`, the base's serial sent every
-   10s pre-pairing) that's a much more tractable target than the TLS layer.
-   **Start there**: capture that channel's *reply* during a real
-   (internet-connected) pairing — if the base's "am I registered" state is
-   satisfied by something on this channel rather than requiring the full TLS
-   flow to also succeed, that's a far smaller thing to replicate than faking
-   Eufy's real cloud. If that's a dead end, the next escalation is the base's
-   own UART pads (TXD/RXD/3V3/GND near the SPI flash, still never used) —
-   firmware-level access to see the actual pairing state machine, rather than
-   guessing from the network side.
-2. **Unlock the voice-prompt setting locally** (the one cloud-only setting
+1. **Unlock the voice-prompt setting locally** (the one cloud-only setting
    that's actually device-bound, not just app-UI state — see `docs/findings.md`
    for why the others in that original group are believed to be phone-local
    only). This runs into the same ECIES wall as the unfinished cloud-API
@@ -105,7 +102,7 @@ start:**
    `ecdh-key<email>` unwrap routine to determine whether it's software
    (crackable) or Android-Keystore/hardware-backed (isn't), before spending
    more time on live-device work either way.
-3. **Local alerting matching the official app's notifications** (HR/SpO2 out
+2. **Local alerting matching the official app's notifications** (HR/SpO2 out
    of range, sock not worn, battery low) — lower priority, no new reverse
    engineering needed, just code: every notification type maps onto fields
    already fully decoded and already flowing through `history.py`. See
@@ -161,8 +158,10 @@ sock off/on the base, watch what changes) before this has a real condition.
   (HR/SpO2 thresholds), and `3546` (working mode) are all exercised
   end-to-end, including by the web UI.
 - Pairing a brand-new base from scratch, bypassing the official app/phone
-  setup flow entirely (or building a minimal web-based pairing flow) — not
-  yet investigated.
+  setup flow entirely, **is now done** — see "Project goals" above and
+  `scripts/ble_pairing_client.py`. Not yet wired into a minimal web-based
+  pairing flow of its own (the BLE step still needs a real Bluetooth radio,
+  separate from the server this web UI runs on).
 - A separate class of settings (voice prompts, notifications, device name,
   time/timezone, volume) never touches this protocol at all — they're
   cloud-account-stored and go over `care-app.eufylife.com`'s still-unbroken
@@ -170,8 +169,13 @@ sock off/on the base, watch what changes) before this has a real condition.
 
 ## Requirements
 
-- A Eufy Smart Sock (T8340) and its base (T8351), already paired with the
-  official app at least once.
+- A Eufy Smart Sock (T8340) and its base (T8351). It doesn't need to have
+  been paired with the official app first — `scripts/ble_pairing_client.py`
+  can pair a factory-reset base from scratch — but that script needs a real
+  Bluetooth radio with BlueZ (a normal Linux/Mac/Windows machine; it can't
+  run through an Android phone's own Bluetooth stack, which isn't
+  BlueZ-compatible — see `docs/findings.md` for the live-test workaround used
+  when only a phone was available).
 - A computer or Android device on the same LAN as the base.
 - Python 3 (standard library only — no `pip install` needed) to run
   `scripts/standalone_client.py`.
@@ -304,8 +308,15 @@ The server listens on localhost by default and has no authentication unless `EUF
   via Termux) and independently discovers the base, completes the handshake,
   and decodes live data pushes — without the official app running at all.
 - `scripts/pure_aes.py` — a small pure-Python AES-128 implementation used by
-  the client, since neither `openssl` nor a crypto pip package were worth
-  installing on-device for this.
+  both clients below (ECB for the LAN protocol, CBC+PKCS5 for BLE pairing),
+  since neither `openssl` nor a crypto pip package were worth installing
+  on-device for this.
+- `scripts/ble_pairing_client.py` — a working, dependency-free (just `bleak`)
+  standalone client for the BLE Wi-Fi-provisioning step itself: pairs a
+  factory-reset base from scratch (temp-key handshake, account binding,
+  Wi-Fi credential write), with no official app involved. Confirmed live
+  against real hardware; needs an actual BlueZ-capable Bluetooth radio to
+  run (see "Requirements" above).
 - `work/` — gitignored scratch space (decompiled app code, packet captures,
   device backups). Not part of this repo; mentioned so it doesn't come as a
   surprise if you're working from a clone of the working directory rather
@@ -386,6 +397,7 @@ table is drawn from.
 
 ## Safety / scope note
 
-This only works against a base that already trusts your device's IP from
-normal pairing. It's not a remote exploit — it requires LAN access to a base
-you've already paired with the official app at least once.
+This only works against a base that already trusts your device's IP, set up
+either by normal pairing with the official app, or by this project's own
+from-scratch BLE pairing client. It's not a remote exploit — it requires LAN
+access to a base already paired to your own account, one way or the other.
