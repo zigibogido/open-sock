@@ -72,6 +72,15 @@ including the still-unsolved small stuff (an unidentified 1-byte trailer
 turned out to be a plain XOR checksum, not worth re-deriving) and the
 now-dead `3.141.175.104:8006` lead (superseded — this path doesn't need it).
 
+**Update, same day:** account-binding alone turned out not to be the whole
+story — the account value itself can be arbitrary (the base accepts any
+40-hex string; it just has to match between BLE pairing and later LAN
+writes), but LAN control additionally needs one genuine round-trip to
+Eufy's cloud for `get_p2p_connectinfo` (see "Requirements" above for the
+full detail, including the fabricated-reply test that ruled out inventing
+those values). This is now the actual minimum cloud dependency for this
+whole project, not the account-binding messages by themselves.
+
 **Next priorities, in rough order, each with where a future session should
 start:**
 
@@ -176,7 +185,8 @@ sock off/on the base, watch what changes) before this has a real condition.
 
 - A Eufy Smart Sock (T8340) and its base (T8351). It doesn't need to have
   been paired with the official app first — `scripts/ble_pairing_client.py`
-  can pair a factory-reset base from scratch — but that script needs a real
+  (or the adb-driven `scripts/ble_adb_pair.py`, see below) can pair a
+  factory-reset base from scratch — but that script needs a real
   Bluetooth radio with BlueZ (a normal Linux/Mac/Windows machine; it can't
   run through an Android phone's own Bluetooth stack, which isn't
   BlueZ-compatible — see `docs/findings.md` for the live-test workaround used
@@ -189,6 +199,29 @@ sock off/on the base, watch what changes) before this has a real condition.
   (root was used in earlier sessions for unrelated Frida work and the key
   extraction was mistakenly assumed to need it too). See
   `docs/protocol-findings.md` for the exact command.
+- **For LAN/PPCS control specifically, one extra requirement found this
+  session: the base will not open its local control port at all until it
+  has received a real, Eufy-issued P2P connection-info reply** (the cloud's
+  response to `POST <as_domain>/v2/hub/get_p2p_connectinfo`, sent as part of
+  BLE account-binding). This reply carries a per-device PPCS DID, license,
+  and connection strings. Tested three ways against real hardware:
+  - A generic/stub reply (even an explicit `{"code":0,"msg":"Succeed!"}`)
+    does **not** bring LAN control up.
+  - The *real* reply, fetched once by relaying exactly that one call to
+    Eufy's real server (sending only the serial + two opaque per-request
+    fields, no account) and then cached, **does** bring LAN control up —
+    and continues to on repeat pairings with no further Eufy contact, by
+    serving the cached copy instead of relaying again.
+  - A **fully fabricated** reply (same JSON shape, random values in the same
+    formats) does **not** work — the base validates the DID/license, so
+    these fields can't be invented and must come from Eufy at least once
+    per device. (Which exact field is checked isn't fully isolated yet —
+    see `docs/findings.md`'s 2026-12-01 entries.)
+  - In short: **one real round-trip to Eufy per physical device is
+    currently unavoidable** for LAN control to activate at all, even though
+    day-to-day operation afterward needs zero further cloud contact (see
+    "Does the base need the internet at all?" below). `scripts/ble_adb_pair.py`
+    and `tools/tcp_logger.py` (relay/replay modes) implement this flow.
 
 ## Self-hosted web UI
 
