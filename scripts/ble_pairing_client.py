@@ -8,16 +8,16 @@ AES helper a6.d and hex/utf8 helper c0.a) -- see docs/findings.md,
 "BLE pairing crypto fully recovered" (2026-11-30), for the full writeup
 and the exact decompiled sources this is built from.
 
-STATUS: crypto + message shapes are decompiled-source-confirmed. The
-outer `ff 09 ...` transport framing (header byte meanings, per-message
-sequence numbering, GATT MTU chunking for large messages) is reverse
-engineered from capture *structure* only (not from decompiled code --
-that lives in the still-unexamined com.oceanwing...ble.library.a
-wrapper class), so treat FRAME_* below as the best current
-reconstruction, not a confirmed spec. This has never been run against
-a real base. Expect to need one calibration pass against a live
-capture (see "What to check against a live capture" below) before it
-reliably completes a real pairing.
+STATUS (updated 2026-12-01): crypto, message shapes, AND the outer
+`ff 09 ...` transport framing (header, trailing XOR checksum, and the
+`sendWifiPwd`/account/domain/wifi-scan JSON schemas) are now all
+confirmed by successfully decrypting real captures end to end -- see
+docs/findings.md's 2026-12-01 entries. The one remaining unknown is
+whether the real device will actually *accept* a connection and writes
+from this script rather than the official app (untested against a
+real base -- GATT connect/notify-subscribe sequencing, MTU
+negotiation, and whether the device cares who it's talking to are all
+still unverified in practice, only the message content itself is).
 
 Requires `bleak` (pip install bleak; not installed by this script).
 For personal use against the user's own device only.
@@ -83,52 +83,58 @@ CHANNEL_APP_TO_DEVICE = 0x00
 CHANNEL_DEVICE_TO_APP = 0x30
 
 
-def frame_message(payload: bytes, msg_id: int) -> bytes:
-    """Build the 8-byte header + payload, matching captures of the form
-    `ff 09 <len:u16-LE> 01 00 <msg_id> c0 <payload>` for app->device writes.
-    `len` is the TOTAL frame length including this 8-byte header.
+def xor_checksum(data: bytes) -> int:
+    """Longitudinal XOR (parity) checksum. Confirmed 2026-12-01 against
+    158 real frames across all three captures: the trailing byte on
+    every single `ff 09 ...` frame equals XOR of (8-byte header ++
+    ciphertext), with zero exceptions. Tried a wide CRC-8 sweep
+    (multiple polys/inits/ref directions) first and none matched --
+    it's just plain XOR."""
+    x = 0
+    for b in data:
+        x ^= b
+    return x
 
-    KNOWN GAP (2026-12-01): every real captured payload is exactly
-    ciphertext_len + 1 bytes -- there's a 1-byte trailer after the AES
-    ciphertext that isn't part of it (confirmed by successfully
-    decrypting real captures after stripping it). Not yet identified
-    (tried XOR-all and sum-of-bytes checksums against the real
-    ciphertext bytes -- neither matches, so it's not that simple).
-    This function does NOT append one, so a frame built with it is
-    missing whatever the device expects there -- fine for offline
-    decrypt work, NOT yet sufficient to actually write to a real device.
-    """
-    total_len = 8 + len(payload)
+
+def frame_message(payload: bytes, msg_id: int) -> bytes:
+    """Build the full `ff 09 <len:u16-LE> 01 00 <msg_id> c0 <payload>
+    <xor_checksum>` frame, matching real captures. `len` is the TOTAL
+    frame length including the 8-byte header AND the trailing checksum
+    byte (confirmed from real captures: e.g. a 41-byte frame's own `len`
+    field is 41, not 40)."""
+    total_len = 8 + len(payload) + 1
     header = (
         FRAME_MAGIC
         + total_len.to_bytes(2, "little")
         + bytes([DIR_BYTE, CHANNEL_APP_TO_DEVICE, msg_id & 0xFF, FRAME_TAIL_MARKER])
     )
-    return header + payload
+    return header + payload + bytes([xor_checksum(header + payload)])
 
 
 def unframe_message(raw: bytes):
-    """Parse one `ff 09 ...` frame. Returns (msg_id, channel, payload) or
-    raises ValueError. Does NOT handle the multi-fragment chunking seen
-    for large device->app messages (e.g. opId=13's wifi-scan-list burst)
-    -- only tested against single-fragment messages, which is all
-    sendAppKey/devkey/sendWifiPwd-sized traffic needs."""
-    if len(raw) < 8 or raw[0:2] != FRAME_MAGIC:
+    """Parse one `ff 09 ...` frame, verifying and stripping the trailing
+    XOR checksum byte. Returns (msg_id, channel, payload) or raises
+    ValueError. Does NOT handle the multi-fragment chunking seen for
+    large device->app messages (e.g. the wifi-scan-list burst) -- not
+    needed there either: each chunk in that burst is its own complete,
+    independently-framed message (confirmed 2026-12-01), so just call
+    this once per notify, not once per logical multi-chunk transfer."""
+    if len(raw) < 9 or raw[0:2] != FRAME_MAGIC:
         raise ValueError(f"not a recognized frame: {raw[:8].hex()}")
     total_len = int.from_bytes(raw[2:4], "little")
     channel = raw[5]
     msg_id = raw[6]
     if raw[7] != FRAME_TAIL_MARKER:
         raise ValueError(f"unexpected tail marker byte: {raw[7]:#x}")
-    payload = raw[8:]
     if total_len != len(raw):
-        # Multi-fragment message, or a short read -- caller should
-        # accumulate further notifies. Not implemented here.
         raise ValueError(
-            f"frame claims total_len={total_len} but got {len(raw)} bytes "
-            "(likely a chunked/multi-fragment message -- not handled)"
+            f"frame claims total_len={total_len} but got {len(raw)} bytes"
         )
-    return msg_id, channel, payload
+    body, trailer = raw[8:-1], raw[-1]
+    expected = xor_checksum(raw[:-1])
+    if trailer != expected:
+        raise ValueError(f"checksum mismatch: got {trailer:#x}, expected {expected:#x}")
+    return msg_id, channel, body
 
 
 class BleProtocolError(RuntimeError):
