@@ -2092,3 +2092,17 @@ Tried to actually push a volume change after finding the handler. Four attempts,
 - No ~148-byte explicit-result-code reply (which the dispatcher's own code appears to build via `zx_p2p_send_data`, `piVar6[4] = local_548`) was ever observed for *either* a working (brightness) or non-working (volume) write in `standalone_client.py`'s current capture -- the client only ever surfaces the generic 10-byte transport ack either way, so **absence of a response packet is not a useful signal**; only telemetry change/non-change is.
 - Remaining prime suspect: the 12-byte "subtype" field after the `58 5a 59 48` tag is command-specific (already documented as such for 3515/3516/3519, each individually verified against real captures). No real capture of a volume-change packet exists in this project (the only prior volume observation was via telemetry polling, not a captured write), so `DEFAULT_SUBTYPE` (brightness's own subtype) is being used as a guess for cmd 1235 -- **this is unverified and the likely reason the write still silently fails**, if an even earlier protocol layer uses the subtype to decide how to parse the payload before reaching `zx_p2p_command_read` at all.
 - **Not pursued further this session**: disassembling whatever validates/routes on the subtype field upstream of the main dispatcher, which would need the same level of raw-instruction tracing as everything above. `scripts/standalone_client.py --legacy_value` support is committed as reusable groundwork for whenever this is picked up again (e.g. if a real app-triggered volume-change capture ever becomes available, giving the real subtype bytes directly).
+
+## cmd 1236 (APP_CMD_SET_AI_SWITCH) handler found (2026-12-02)
+
+Found in the same dispatcher region as cmd 1235, reached via the shared `LAB_004fefa0` entry point (also used by `0x4b0`/`APP_CMD_SET_LANGUAGE`):
+
+```c
+if (local_2fc == 0x4d4) {  // APP_CMD_SET_AI_SWITCH, 1236 decimal
+    *(char*)(base_param + 0x5a1) = (char)local_53c[1];
+    zx_update_all_dev_pri_action(*(base_param + 0x6b9));  // re-evaluate using the value case 0x4c8 writes
+    write_config_param(6);  // persist
+}
+```
+
+Writes the value to `base_param+0x5a1`, then immediately triggers `zx_update_all_dev_pri_action` using whatever byte is currently stored at `base_param+0x6b9` (the same offset `case 0x4c8` writes -- likely a detection-mode/arming-related setting). This confirms AI_SWITCH's effect is to re-apply per-device "privacy action" behavior whenever toggled, consistent with it being a detection/AI-feature master switch rather than a simple stored preference. Uses the same raw-binary-struct wire format as cmd 1235 (see the entry above) -- not independently write-tested this session.
