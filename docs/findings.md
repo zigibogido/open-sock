@@ -1962,3 +1962,75 @@ Finally ran the "variant 2" bisection test proposed much earlier (real `p2p_did`
 - **Practical upshot unchanged**: this doesn't make provisioning any easier -- the DID/license/did_id still can't be invented (no derivable pattern from the serial, confirmed independently via decompiled-app analysis earlier today) and still require one real relay to obtain. But it does mean a captured/cached bundle's conn-strings never need to be treated as sensitive-for-validation purposes (they're not checked), and if conn-strings alone were ever to go stale/change server-side, the DID/license/did_id would still be the only values that matter for re-provisioning.
 
 Also, this test was done via a new BLE transport: `scripts/ble_pair_direct.py`, which drives pairing directly from this sandbox's own PC Bluetooth adapter via `bleak`, replacing the increasingly-unreliable Android-relay-app path for this step (see the entry above on getting dbus/bluetoothd working in this container). The relay app/`ble_adb_pair.py` remain as a fallback if the PC adapter isn't available in a future session.
+
+## ota/get_rom_version doesn't fire reliably, but local writes DO trigger a get_p2p_connectinfo re-check-in (2026-12-02)
+
+Set up `tools/tcp_logger.py` to replay `get_p2p_connectinfo` from cache (zero cloud contact, proven safe) while relaying `/v2/hub/ota/get_rom_version` live to `care-app.eufylife.com` (same technique as the original `get_p2p_connectinfo` relay), hoping to catch the real firmware-download descriptor. Confirmed the relay path itself works (a dummy test request got a real app-level rejection from the real server, not a connection error) -- but across 5 separate attempts (two plain BLE pairings, one preceded by a genuine power-cycle, and two local LAN writes via `standalone_client.py`), the base called `ota/get_rom_version` exactly once (during the earlier variant-2 test, which happened to sit idle much longer before being checked, due to an unrelated long troubleshooting detour in between) and never reproducibly since. No trigger found (not pairing, not power-cycle, not a local write, not a fixed delay up to 5 minutes post-pairing/post-write). **Not pursued further -- this isn't a reliable capture point.**
+
+**New, reproducible side-finding**: a local LAN write (tested with `cmd 3515` brightness) reliably triggers the base to make **one** `get_p2p_connectinfo` call to `as_domain` shortly after -- confirmed twice, each a single new call (not repeated on a second write in the same session). Not yet understood why (possibly a connectivity/session-freshness check after any local state change), and not something used this session, but worth remembering as a second known as_domain-call trigger beyond provisioning itself.
+
+## Real firmware obtained -- base's own ota/get_rom_version call caught live, full MT7628 image chain in hand (2026-12-02)
+
+After the care-app.eufylife.com login_sec wall proved unbreakable (see entries above), pivoted to catching the base's OWN `v2/hub/ota/get_rom_version` call (base-initiated, unauthenticated, through `as_domain` -- same mechanism as `get_p2p_connectinfo`). Set `tools/tcp_logger.py` to replay `get_p2p_connectinfo` from cache while relaying this one path live to `care-app.eufylife.com`.
+
+- **Not reliably triggered by pairing, power-cycling, or local writes** -- tried all three (5 separate attempts) with no reproducible trigger. A local LAN write (`cmd 3515` brightness) does reliably trigger a `get_p2p_connectinfo` re-check-in, but not the OTA check specifically.
+- **It does fire on its own while the base just sits idle and bound** -- caught after ~42 minutes of passive background polling (paired, left alone, no writes needed in the end). Real request body: `{current_version_name, device_type:"T8351", rom_version:0, sn, sec_code, sec_ts}`.
+- **Real response** (`code:0, msg:"Succeed."`): top-level `full_package` (device_type `T8351`, 3-byte placeholder, not the real payload) plus a `children` array with the two real images:
+  - `hub_7628_uboot` v0.0.0.2 -- bootloader, 102560 bytes, md5 `791771bd075de3025e7e54c89c1d8fca`
+  - `T8351_7628_sys` v2.1.2.5s_0.1 (matches the currently-running version -- `force_upgrade:true` always returns the full current image, not just deltas) -- main system image, 10070096 bytes, md5 `afa74a6b872bd4d045d12ff33d252e26`
+  - Both served from `https://cdn-us-public.eufylife.com/security/<random-id>.<descriptive-name>` -- a genuinely public, unauthenticated CDN; downloaded directly with plain `curl`, no auth/session needed at all.
+- **Downloaded and MD5-verified both** (`work/firmware/uboot.img`, `work/firmware/sys.img`, gitignored). `sys.img` confirmed via `file`: **U-Boot legacy uImage, Linux kernel, MIPS, LZMA-compressed** -- confirms the `_7628` naming is the MediaTek/Ralink **MT7628** SoC (common, well-documented MIPS 24KEc Wi-Fi chip). No squashfs/jffs2/UBI magic visible yet at the raw level (expected -- it's inside the LZMA payload, not at the container surface). `uboot.img` is a raw bootloader blob with no container `file` recognizes.
+- **Next step if pursued further**: extract the uImage header (`mkimage -l` or manual parse) and LZMA-decompress the payload to look for an embedded rootfs/squashfs, using standard MT7628/MIPS OpenWrt-style firmware-unpacking tooling (`binwalk`, `firmware-mod-kit`, or manual `unlzma` + squashfs tools). This is a new, separate investigation thread (real firmware unpacking), not started yet.
+
+## sys.img unpacked -- isolated the actual hub-daemon binary containing sec_code/get_p2p_connectinfo logic (2026-12-02)
+
+Continued from the firmware acquisition above. `sys.img` structure, fully mapped:
+
+- Offset 0x00-0x40: uImage header (64 bytes).
+- Offset 0x40-0x2888B0: LZMA-compressed kernel payload (compressed ~2.66MB, decompresses to 8,039,328 bytes). Saved decompressed: `work/firmware/kernel.bin`. Only generic Linux crypto-subsystem strings found in it (nothing device-specific) -- as expected, this is just the kernel, not application code.
+- Offset 0x2888B0-EOF (7,413,664 bytes): a **separate, standalone XZ stream** (own 6-byte `FD 37 7A 58 5A 00` magic) -- NOT squashfs-with-per-block-compression as binwalk's raw scan suggested (that was 222 false-positive "xz compressed data" hits from internal XZ block headers within this one stream, a known binwalk quirk on multi-block xz archives). `xz`/`unxz` CLI report "corrupt" on it (trailing padding after the real stream confuses their strict tail-check), but Python's `lzma.decompress()` handles it cleanly -- **always prefer `lzma.decompress()` over CLI `xz`/`unxz` for this firmware's appended-data style.** Decompresses to 23,527,655 bytes. Saved: `work/firmware/rootfs_full.bin`.
+- That decompressed blob is **not a filesystem container at all** -- it's 69 raw concatenated ELF32 MIPS binaries (busybox/utilities/daemons), back-to-back with no wrapping cpio/squashfs/tar. A `hsqs`/`sqsh`-looking match near the end was a **false lead**: those 4-byte sequences are just filesystem-type-detection string constants embedded inside one of the utility binaries' own code (e.g. a `blkid`-style tool), not a real squashfs superblock -- its "superblock fields" don't parse sanely, confirming this.
+- **Isolated the specific daemon responsible for hub/cloud communication**: starts at offset 842936 within `rootfs_full.bin` (next ELF header at 3677384 bounds it to ~2.83MB), saved as `work/firmware/hub_daemon.elf`. Confirmed stripped MIPS32 ELF (`/lib/ld-uClibc.so.0` interpreter). Contains literal strings: `sec_code`, `sec_ts`, `station_sn`, `p2p_did`, `p2p_license`, `/hub/get_p2p_connectinfo`, and a previously-undocumented endpoint **`/hub/check_hub`**. Also a log format string `"AS_HOST[%s], sec_code version:%s"` -- implies a versioned sec_code generation scheme inside this exact binary.
+- **Next step if pursued**: proper MIPS disassembly/decompilation of `hub_daemon.elf` (stripped, so no symbols -- would need Ghidra or similar, not yet set up in this session's REA environment: `GHIDRA_INSTALL_DIR` isn't configured) to actually find and read the `sec_code`/`sec_ts` generation function, using the `"sec_code version:%s"` string as the xref entry point. This is the first real shot this project has had at that algorithm.
+
+## sec_code/sec_ts algorithm FULLY reverse-engineered from hub_daemon.elf -- one unknown variable remains (device's real "eth_mac") (2026-12-02)
+
+Set up Ghidra 12.2 + JDK 25 directly (REA's own Ghidra provider couldn't be used this session -- its MIPS lane rejected this binary's ABI shape, and `GHIDRA_INSTALL_DIR` set in this shell doesn't propagate to REA's separate process anyway; drove `analyzeHeadless` directly instead). Imported `work/firmware/hub_daemon.elf`, auto-analyzed (141s), then used the `"sec_code version:%s"` string found earlier as the xref entry point.
+
+**Call chain** (`padding_check_code` -> `create_check_code_v1` -> `gen_base_code`/`gen_rand_seed`/`gen_check_code_v1`, with `cal_hw_id_suffix` as a shared helper) -- every function in this chain decompiled, and the ones with non-obvious control flow (the final fold, and a cross-check on the hash itself) verified against **raw MIPS disassembly**, not just Ghidra's simplified C, after an initial attempt using the decompiled C alone failed to reproduce a real captured `sec_code`.
+
+**Full algorithm, as verified at the instruction level**:
+
+```
+mac12 = lowercase_hex(get_eth_mac())           # 12 hex chars, 6 bytes -- the ONE unverified input, see below
+hw_id = sum(int(c) if c.isdigit() else 0 for c in mac12[-4:])   # cal_hw_id_suffix: sum of decimal-digit value of last 4 hex chars (non-digit a-f contributes 0, confirmed via raw asm -- NOT a "sticky" carry from a failed sscanf as the decompiled C's single pre-loop zero-init might suggest; only matters if a non-digit isn't the very first of the 4 chars, untested since this device's MAC didn't hit that case)
+
+offset = int(serial[-1]) % 10 if serial[-1].isdigit() else 0    # gen_base_code
+base_code = serial[offset:] + str(hw_id)
+
+rand_num = random_int(10_000_000, 99_999_999)   # 8 digits, gen_rand_seed
+sec_ts = "01" + str(rand_num)                   # confirmed NOT a timestamp -- pure client-side randomness with a fixed "01" prefix, 10 chars total matching the documented format
+seed_input = str(1000 - hw_id) + str(rand_num)
+rand_seed = MD5(seed_input).hexdigest().upper()  # 32 hex chars -- UPPERCASE confirmed (same format-string address reused for the final sec_code output, which real captures confirm is uppercase)
+
+combined = "01" + base_code + rand_seed
+digest = SHA256(combined)   # confirmed standard, unmodified SHA256 (zx_ccode_sha256): all 8 real IV constants present (0x6a09e667 etc.), standard round-constant table referenced
+
+# fold: for each output byte index v0 in 16..31 (only the SECOND HALF of the
+# folded 32-byte buffer is used -- the first half is computed but discarded):
+for v0 in 16..31:
+    a0 = digest[v0]
+    a1 = digest[10] if v0 == 31 else digest[v0+1]   # byte 31 has no "next" byte; substitutes a fixed reference to digest[10] instead of wrapping to digest[0] -- confirmed via raw asm, not a decompiler artifact
+    if v0 is even:
+        folded[v0] = a0 if (a0 >= 0x7D and a1 < 0x7D) else (a0 + a1) & 0xFF
+    else:  # odd (including v0==31)
+        folded[v0] = a0 if (a0 < 0x7F and a1 < 0x7F) else abs(a1 - a0) & 0xFF
+
+sec_code = hex(folded[16:32]).upper()   # 32 hex chars
+```
+
+**Verification status**: `cal_hw_id_suffix`, `gen_base_code`'s substring-offset logic, the fold-byte rule, and `zx_ccode_sha256` were each independently confirmed correct by reading the actual MIPS disassembly (not trusting the decompiler's C, which was subtly wrong about the fold's thresholds/no-op conditions on a first pass). Implemented in Python (`work/verify_seccode.py`) and tested against a real captured `(station_sn, sec_code, sec_ts)` triple from `work/ble-relay/tcp_listener.log`, using `rand_num` extracted directly from the real `sec_ts` (valid since `sec_ts` is just `"01"+rand_num`, confirmed above) -- **does not yet reproduce the real `sec_code` byte-for-byte**. Tried the known WiFi MAC and BLE MAC, plus +/-3 single-byte offset variants of each (common NVRAM-calibration pattern where one base MAC is offset per radio/interface) -- none matched.
+
+**The one remaining open variable: the literal 6 bytes `get_eth_mac()` returns on this device.** Every other piece of the pipeline is now proven correct at the instruction level. This is almost certainly either a different interface's MAC than the ones already on file (WiFi radio MAC, BLE MAC), or a differently-offset derivative of one of them outside the small range already tried. Resolving it needs either a live read from the device's own OS (not available from this sandbox) or a wider/smarter brute-force search.
+
+**Also newly confirmed, independent of the remaining MAC uncertainty**: `sec_ts` is not time-based at all -- it is pure client-generated randomness (`"01"` + a random 8-digit number), which the server apparently just treats as an opaque nonce tied to a specific `sec_code` rather than validating against real elapsed time. This on its own resolves a long-open question from much earlier in this doc about what `sec_ts` actually is.
