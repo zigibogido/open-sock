@@ -97,6 +97,27 @@ def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
     return header + body
 
 
+def build_legacy_command_packet(cmd: int, value: int, msgid: int) -> bytes:
+    """Build a raw-binary (non-JSON) command packet for the older
+    "1200-range" command family (e.g. 1235 speaker volume), reverse
+    engineered from hub_daemon.elf's zx_p2p_command_read dispatcher:
+    plaintext is a raw uint32 LE value followed by a NUL-terminated
+    account-id string (NOT JSON) -- this family never parses the
+    payload as JSON at all, confirmed via raw MIPS disassembly.
+    UNVERIFIED as a real write yet -- diagnostic attempt."""
+    import struct
+    plain = struct.pack('<I', value) + ACCOUNT_ID.encode() + b'\x00'
+    pad = (-len(plain)) % 16
+    plain += b'\x00' * pad
+    ct = aes_ecb_encrypt(plain)
+    subtype = COMMAND_SUBTYPES.get(cmd, DEFAULT_SUBTYPE)
+    sub = bytes.fromhex('585a5948') + subtype
+    body = bytes.fromhex('d100') + msgid.to_bytes(2, 'big') + sub + ct
+    total_len = len(body)
+    header = bytes.fromhex('f1d0') + total_len.to_bytes(2, 'big')
+    return header + body
+
+
 def main():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '32109'))))
@@ -228,9 +249,13 @@ def main():
                 next_status = time.time() + 0.3
             if not command_sent and TEST_CMD_OBJ is not None and time.time() >= command_send_at:
                 cmd_msgid = status_msgid  # stay in-sequence with the running status counter
-                cmd_pkt = build_command_packet(TEST_CMD_OBJ, cmd_msgid)
+                if 'legacy_value' in TEST_CMD_OBJ:
+                    cmd_pkt = build_legacy_command_packet(TEST_CMD_OBJ['cmd'], TEST_CMD_OBJ['legacy_value'], cmd_msgid)
+                    print(f'[>] sent LEGACY WRITE command (cmd {TEST_CMD_OBJ.get("cmd")}) msgid={cmd_msgid} (0x{cmd_msgid:04x}): value={TEST_CMD_OBJ["legacy_value"]} (raw binary, not JSON)')
+                else:
+                    cmd_pkt = build_command_packet(TEST_CMD_OBJ, cmd_msgid)
+                    print(f'[>] sent WRITE command (cmd {TEST_CMD_OBJ.get("cmd")}) msgid={cmd_msgid} (0x{cmd_msgid:04x}): {json.dumps(TEST_CMD_OBJ)}')
                 s.sendto(cmd_pkt, base_addr)
-                print(f'[>] sent WRITE command (cmd {TEST_CMD_OBJ.get("cmd")}) msgid={cmd_msgid} (0x{cmd_msgid:04x}): {json.dumps(TEST_CMD_OBJ)}')
                 status_msgid += 1
                 command_sent = True
             try:
