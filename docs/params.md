@@ -44,7 +44,7 @@ Low = guess from value range. Name = resolved from a `CommandType.java` constant
 | 1201/0 | 0 | 0 | Account/session record (cmd 1201: time_out, user_name) | Low | same id as cmd 1201; value 0 in dump |
 | 1224/255 | 1 | 1 | SET ARMING (`APP_CMD_SET_ARMING`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 | 1225/44 | 9 | 9 | GET HOME ACTION (`APP_CMD_GET_HOME_ACTION`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
-| 1235/255 | 26 | 16 / 26 / 19 / 15 | Speaker volume 1-26 | High | app change 1 -> 26 reached the base within one 10 s poll on 2026-11-27 (path still unknown) |
+| 1235/255 | 26 | 16 / 26 / 19 / 15 | Speaker volume 1-26 (`APP_CMD_SET_HUB_SPK_VOLUME`, cmd 0x4d3) | High | confirmed local command via `hub_daemon.elf`'s own command table (2026-12-02) -- path is NOT cloud-only, this project's earlier "cloud-only" conclusion was wrong (see findings.md) |
 | 1239/44 | 9 | 9 | GET AWAY ACTION (`APP_CMD_GET_AWAY_ACTION`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 | 1257/255 | 63 | 63 | SET SCHEDULE DEFAULT (`APP_CMD_SET_SCHEDULE_DEFAULT`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 | 1265/255 | 2 | 2 | GET WAN MODE (`APP_CMD_GET_WAN_MODE`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
