@@ -2056,3 +2056,23 @@ The user pushed back on the "volume is cloud-only" conclusion reached earlier to
 - **Confirmed via the command name-lookup table** (`get_command_str_info`, referenced by both volume strings): `APP_CMD_SET_HUB_SPK_VOLUME = case 0x4d3` = **1235 decimal**, in the same numeric family as other known local commands (`0x4cd`/1229 = `APP_CMD_SET_DEV_MIC_VOLUME`, `0x4ce`/1230 = `APP_CMD_SET_DEV_SPEAKER_VOLUME`, `0x4d4`/1236 = `APP_CMD_SET_AI_SWITCH`). **1235 is exactly the param_type `docs/params.md` already documented** ("Speaker volume 1-26", flagged there as "path still unknown" from a 2026-11-27 poll that saw the value change on the base within one 10s poll window without a captured local write).
 - **This overturns the earlier `docs/protocol-findings.md`/this-doc conclusion that base volume is cloud-only** (`app/upload_devs_params`). It is not -- it's `cmd 1235` (or `APP_CMD_SET_HUB_SPK_VOLUME`/0x4d3, same thing), a first-class local PPCS command, just like brightness (1235... wait, brightness is 3515, different numbering range -- 1235 belongs to the lower/`12xx`-family range alongside the other already-documented "1xxx" telemetry-style params, while brightness/tones_pushes/heart-rate use the `35xx` "cmd" range; both ranges are confirmed locally-writable). The earlier PCAP-based "zero local writes observed" result was a capture-timing/method artifact, not an architectural fact -- worth remembering if any other setting is ever written off as "cloud-only" based on a single non-capture.
 - **Not yet found**: the actual *handler* function for cmd 1235 (this section only confirms the name-lookup table entry, not the write-path implementation) -- `get_command_str_info` is a logging-name lookup, not the dispatcher itself. Next step if pursued: find the real dispatch table/switch that maps 0x4d3 to a handler function (naming convention likely differs from the `zx_batbell_*`/`zx_app_cmd_bbm_sock_*` functions already found), to get the actual write-path confirmed the same way `cal_hw_id_suffix` etc. were.
+
+## Confirmed: cmd 1235 (speaker volume) write handler found, closes the loop with the local dingdong sound (2026-12-02)
+
+Found the real dispatcher (`FUN_004eef10`, called from `get_command_str_info`'s own callers -- a large PPCS command-processing switch, decompiled at a 300s timeout since the default 60s wasn't enough for a function this size).
+
+```c
+case 0x4d3:  // APP_CMD_SET_HUB_SPK_VOLUME, 1235 decimal
+    if (uVar20 == 0) {
+        *(byte*)(base_param + 0x5a3) = 0xFF;   // 0 maps to a sentinel value, not literal zero
+    } else {
+        *(byte*)(base_param + 0x5a3) = (byte)uVar20;  // the volume value, written directly
+    }
+    break;
+```
+
+This writes straight into `base_param+0x5a3` -- **the exact same offset** `zx_batbell_play_dingdong` (found earlier today) reads `spk_volume` from before playing its confirmation tone. Closes the loop completely: local PPCS command -> local state write -> local sound, with no cloud round-trip needed for the audible feedback the user described.
+
+Also notable: just before the switch, the dispatcher unconditionally calls `zx_upload_hub_params(...)` for every command in this switch block (presumably to mirror the new value up to the cloud for the app's own state sync), but **specifically for `0x4d3` forces the result code to success regardless of what that upload call returns** (`if (local_2fc == 0x4d3) { local_548 = 0; }`). The cloud upload is best-effort reporting, not a gate on the local action -- further confirming the local write is the real, authoritative path.
+
+This fully resolves the volume question raised this session: it is unambiguously a local command (same `0x4c2-0x4e5`-range PPCS dispatch table as other confirmed-local settings), not cloud-only.
