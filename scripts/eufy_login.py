@@ -39,7 +39,8 @@ import hashlib
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives import padding as sym_padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-import requests
+from curl_cffi import requests  # TLS-fingerprint impersonation, not plain urllib3
+IMPERSONATE = "chrome131_android"
 
 BASE_URL = "https://care-app.eufylife.com/v3/"
 
@@ -119,7 +120,7 @@ def build_headers():
         "os_type": "android",
         "os_version": "29",
         "phone_model": "Mi 9T",
-        "country": "US",
+        "country": "NZ",
         "uid": "",
         "sn": "unknown",
         "Model_type": "PHONE",
@@ -134,7 +135,7 @@ def build_headers():
         "Unique-Sign": uuid.uuid4().hex,
         "app_version": "v2.2.5_3347",
         "net_type": "wifi",
-        "ab_code": "US",
+        "ab_code": "NZ",
     }
 
 
@@ -165,7 +166,7 @@ def decrypt_by_unique_sign(cipher_b64: str, unique_sign: str) -> bytes:
 def fetch_captcha(headers: dict):
     """GET passport/generate/captcha, decrypt it with the same Unique-Sign
     header this call sent, and return (captcha_id, png_bytes)."""
-    resp = requests.get(BASE_URL + "passport/generate/captcha", headers=headers, timeout=15)
+    resp = requests.get(BASE_URL + "passport/generate/captcha", headers=headers, timeout=15, impersonate=IMPERSONATE)
     resp.raise_for_status()
     pt = decrypt_by_unique_sign(resp.json()["data"], headers["Unique-Sign"])
     data = json.loads(pt)
@@ -177,10 +178,10 @@ def fetch_captcha(headers: dict):
 def login(email: str, password: str, login_id: str = None, captcha_id: str = None, answer: str = None):
     app_public_key_hex, password_ct = ecdh_encrypt_password(password)
     body = {
-        "transaction": uuid.uuid4().hex,
+        "transaction": str(int(time.time() * 1000)),
         "email": email,
         "password": password_ct,
-        "ab": "",
+        "ab": "NZ",
         "login_id": login_id or email,
         "time_zone": 0,
         "client_secret_info": {"public_key": app_public_key_hex},
@@ -190,7 +191,7 @@ def login(email: str, password: str, login_id: str = None, captcha_id: str = Non
         body["captcha_id"] = captcha_id
     if answer:
         body["answer"] = answer
-    resp = requests.post(BASE_URL + "passport/login_sec", json=body, headers=build_headers(), timeout=15)
+    resp = requests.post(BASE_URL + "passport/login_sec", json=body, headers=build_headers(), timeout=15, impersonate=IMPERSONATE)
     return resp
 
 
