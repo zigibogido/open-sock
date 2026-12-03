@@ -7,8 +7,9 @@ telemetry, and sending commands directly.
 **Status: full app-independent pairing, read, AND write access is working
 end-to-end** — a standalone client can pair a factory-reset base from
 scratch (BLE Wi-Fi provisioning + account binding, no cloud TLS involved at
-all), then read live sock telemetry and change base settings — all with the
-official app completely closed throughout, proven against real hardware.
+all), pair a sock to that base, read live sock telemetry, and change base
+settings including speaker volume — all with the official app completely
+closed throughout, proven against real hardware.
 
 ## TL;DR
 
@@ -39,8 +40,10 @@ official app completely closed throughout, proven against real hardware.
   base LED brightness
 - A full device-parameter dump (firmware versions, 77 config parameters)
 - **Writing** a setting back to the base and having it take effect — verified
-  by reading the changed value back afterward, not just by getting an ack
-
+  by reading the changed value back afterward, not just by getting an ack,
+  including base speaker **volume** (`cmd 1235`, a different, older binary
+  wire format than the JSON commands — see "Known commands" below)
+- **Pairing a sock to the base** with no app involved at all (`scripts/sock_pair.py`)
 - **A small self-hosted HTTP API + web UI** (`scripts/server.py` +
   `scripts/web/`) for controlling the sock from a browser, with no app or
   cloud involved — see "Self-hosted web UI" below.
@@ -81,42 +84,54 @@ full detail, including the fabricated-reply test that ruled out inventing
 those values). This is now the actual minimum cloud dependency for this
 whole project, not the account-binding messages by themselves.
 
-**Next priorities, in rough order, each with where a future session should
-start:**
+**Base volume turned out to be local too, not cloud-only** (the opposite of
+what this README said until 2026-12-03): `cmd 1235`
+(`APP_CMD_SET_HUB_SPK_VOLUME`) writes it, and `cmd 1201` plays the preview
+tone at that volume — both over the same local UDP protocol as everything
+else. The catch was the wire format: this is an older command family that
+carries a raw binary `uint32 LE` payload, not JSON like `3515`/`3516`/etc.
+`scripts/set_volume.py` does both steps. See "Known commands" below and
+`docs/findings.md` for the byte-level story.
 
-1. **Replicate the base-volume cloud write** (`app/upload_devs_params` —
-   decompiled source confirms this is the call, same `param_type`/
-   `param_value` shape as the local protocol, just over HTTPS instead of
-   UDP). This is the actual remaining cloud-only target — **not** voice
-   prompts, which turned out to already be fully solved over the local LAN
-   protocol (`cmd 3516`'s low bits, "write verified" — see
-   `docs/protocol-findings.md`/`docs/params.md`; an older entry in
-   `docs/findings.md` wrongly lumped them in with the genuinely-cloud-only
-   settings, corrected 2026-12-01). The real blocker is the same ECIES/login
-   wall as the rest of the unfinished cloud-API track: the login crypto
-   itself (`passport/login_sec`) is fully reverse-engineered and implemented
-   (`scripts/eufy_login.py`), but Eufy's gateway rejects it outright,
-   independent of payload correctness, almost certainly a device-attestation
-   check — see `docs/findings.md`, 2026-11-30, for the full elimination of
-   every other candidate cause. A scripted client probably can't get past
-   that wall at all; live capture off a real device is the only path left.
-   **Start with the cheap thing, not resuming the Frida fight**: a fresh
-   `adb logcat -d | grep -iE 'ecdh|private|eccDecrypt|GetPrivateKey'` on a
-   *plain unrooted* phone while the app does a cloud-settings action —
-   directly inspired by this project's repeated pattern of the vendor's app
-   leaking exactly this kind of material to `logcat` for free (this is
-   literally how the local AES key and, separately, this project's biggest
-   local-protocol wins were found). If that's empty, the next step is static,
-   not dynamic: the app's DEX has already been recovered once (via a
-   `dalvik-DEX` memory dump, see `docs/findings.md`) — search it for the
-   `ecdh-key<email>` unwrap routine to determine whether it's software
-   (crackable) or Android-Keystore/hardware-backed (isn't), before spending
-   more time on live-device work either way.
+**Sock-to-base pairing is also done**, with no app involved: the base's own
+`cmd 3500` (BLE scan) finds the sock, and `cmd 3501` with that scan result's
+MAC binds it — `scripts/sock_pair.py` automates both. The base's own BLE
+radio drives the actual sock link; the phone was never involved in that part
+even when using the official app.
+
+**Next priorities, in rough order:**
+
+1. **The remaining cloud dependency for pairing a brand-new base**: LAN
+   control still needs one real round-trip to Eufy for `get_p2p_connectinfo`
+   per physical device (see "Requirements" below), because the base validates
+   the per-device `p2p_did`/`p2p_license`/`did_id` triple it gets back.
+   2026-12-03 work found the actual validating code (ThroughTek's
+   `libPPCS_API.so`, bundled in the firmware but never previously isolated)
+   and fully **cracked `p2p_license`'s checksum algorithm** — it's a
+   deterministic function of `p2p_did` alone, no server secret involved.
+   `did_id` is the one piece still unexplained: live tests show it's
+   independently checked, but the string never appears in the binary that
+   handles everything else, and a positive-control retest of that same test
+   rig also failed — so that specific live result needs re-confirming (with
+   a genuine factory reset, not just a pairing-mode button hold) before
+   trusting it further. See `docs/findings.md`'s 2026-12-03 entries for the
+   full algorithm and the open thread.
 2. **Local alerting matching the official app's notifications** (HR/SpO2 out
-   of range, sock not worn, battery low) — lower priority, no new reverse
-   engineering needed, just code: every notification type maps onto fields
-   already fully decoded and already flowing through `history.py`. See
-   "Future: local alerting" below for the exact condition each one needs.
+   of range, sock not worn, battery low) — no new reverse engineering needed,
+   just code: every notification type maps onto fields already fully
+   decoded and already flowing through `history.py`. See "Future: local
+   alerting" below for the exact condition each one needs.
+3. **The base's own anonymous-registration `sec_code`/`sec_ts` algorithm**
+   (used for `get_p2p_connectinfo` and a couple of other `as_domain` calls)
+   is reverse-engineered almost completely — SHA-256 plus a byte-fold step,
+   three real bugs in the original analysis found and fixed across two
+   sessions — but still doesn't reproduce a real captured value. Parked:
+   further progress needs either live instrumentation of a running base (no
+   UART/root available) or a fresh instruction-level audit of
+   `zx_ccode_sha256` itself. Not actually necessary for the item above, since
+   the base computes this correctly on its own every time — the practical
+   path is still "relay the base's own real request to Eufy once, cache the
+   reply."
 
 ### Future: local alerting (not yet built)
 
@@ -165,21 +180,19 @@ sock off/on the base, watch what changes) before this has a real condition.
 ## What's still in progress
 
 - Write commands `3515` (brightness), `3516` (movement threshold), `3519`
-  (HR/SpO2 thresholds), and `3546` (working mode) are all exercised
-  end-to-end, including by the web UI.
+  (HR/SpO2 thresholds), `3546` (working mode), `1235`+`1201` (volume +
+  preview tone), and `3500`+`3501` (sock pairing) are all exercised
+  end-to-end.
 - Pairing a brand-new base from scratch, bypassing the official app/phone
   setup flow entirely, **is now done** — see "Project goals" above and
   `scripts/ble_pairing_client.py`. Not yet wired into a minimal web-based
   pairing flow of its own (the BLE step still needs a real Bluetooth radio,
   separate from the server this web UI runs on).
-- A separate class of settings (app notification toggles, device name,
-  time/timezone, volume) never touches this protocol at all — they're
-  cloud-account-stored and go over `care-app.eufylife.com`'s still-unbroken
-  login/ECIES wall. Out of scope for this repo; see `docs/findings.md`.
-  (Voice prompts are **not** in this group — those are fully solved locally,
-  see `cmd 3516` above. App notification toggles specifically are also
-  unmapped on the write side, but moot without the official app, since they
-  only control what *it* displays.)
+- A smaller remaining class of settings (device name, time/timezone, app
+  notification toggles) never touches this protocol at all and goes over
+  `care-app.eufylife.com`'s still-unbroken login/ECIES wall instead. Out of
+  scope for this repo, and moot without the official app anyway since app
+  notification toggles only control what the app itself displays.
 
 ## Requirements
 
@@ -213,10 +226,12 @@ sock off/on the base, watch what changes) before this has a real condition.
     and continues to on repeat pairings with no further Eufy contact, by
     serving the cached copy instead of relaying again.
   - A **fully fabricated** reply (same JSON shape, random values in the same
-    formats) does **not** work — the base validates the DID/license, so
-    these fields can't be invented and must come from Eufy at least once
-    per device. (Which exact field is checked isn't fully isolated yet —
-    see `docs/findings.md`'s 2026-12-01 entries.)
+    formats) does **not** work — the base validates `p2p_did`/`p2p_license`/
+    `did_id`, so these fields can't be invented wholesale and must come from
+    Eufy at least once per device. `p2p_license`'s check turned out to be a
+    deterministic checksum of `p2p_did` alone (cracked 2026-12-03, no server
+    secret involved) — but `did_id` is still an open question, see
+    `docs/findings.md`'s 2026-12-03 entries.
   - In short: **one real round-trip to Eufy per physical device is
     currently unavoidable** for LAN control to activate at all, even though
     day-to-day operation afterward needs zero further cloud contact (see
@@ -355,6 +370,10 @@ The server listens on localhost by default and has no authentication unless `EUF
   Wi-Fi credential write), with no official app involved. Confirmed live
   against real hardware; needs an actual BlueZ-capable Bluetooth radio to
   run (see "Requirements" above).
+- `scripts/sock_pair.py` — pairs a sock to the base (`cmd 3500` scan, then
+  `cmd 3501` bind), no app involved.
+- `scripts/set_volume.py` — sets the base speaker volume (`cmd 1235`) and
+  plays the preview tone (`cmd 1201`) at that level.
 - `work/` — gitignored scratch space (decompiled app code, packet captures,
   device backups). Not part of this repo; mentioned so it doesn't come as a
   surprise if you're working from a clone of the working directory rather
@@ -398,18 +417,27 @@ f1 d0 <total_len:u16be> d1 00 <msgid:u16be> 58 5a 59 48 <12-byte subtype> <AES-1
 
 - The 24 bytes before the ciphertext are a fixed header; `XZYH` (`58 5a 59
   48`) is a constant tag.
-- The **12-byte "subtype"** right after `XZYH` is **specific to each `cmd`
-  number**, not a universal constant — reusing one command's subtype for a
-  different command gets the packet silently dropped (no ack, looks
-  identical to "the base rejected the value"). `COMMAND_SUBTYPES` in the
-  script holds the subtypes extracted from real captured packets for each
-  command verified so far; extracting a new command's subtype from a real
-  capture is required before testing it.
-- The ciphertext is the command's JSON, with keys in this exact order
-  (`account_id`, `cmd`, `mChannel`, `mValue3`, `payload`), zero-padded to a
-  16-byte boundary, encrypted with AES-128-ECB using the key documented in
-  `docs/findings.md` (not repeated here to avoid a second place to keep in
-  sync — see the script for the literal key and account ID already in use).
+- The **12-byte "subtype"** right after `XZYH` is a real P2P header, not an
+  opaque constant: `commandType (u16 LE) | dataLen (u16 LE) | 0000 | 0100 |
+  channel (u8) | encType (u8, =1) | 0000` — decoded by cross-referencing the
+  `eufy-security-client` open-source project. JSON commands (`3515`,
+  `3516`, `3500`/`3501`, etc.) all share `commandType 1350`
+  (`CMD_SET_PAYLOAD`, bytes `46 05`) since the real command number lives
+  inside the JSON; older binary-payload commands like `1235` use their own
+  command number as the wire `commandType` instead (`1235` → `d3 04`).
+  Getting this wrong (e.g. wrapping a `12xx` command in the JSON header) gets
+  the packet silently dropped by the wrong handler — no ack, looks identical
+  to "the base rejected the value." `COMMAND_SUBTYPES` in the script holds
+  the ones already worked out; `SUBTYPE_HEX` env var overrides it for testing.
+- For JSON commands, the ciphertext is the command's JSON, with keys in this
+  exact order (`account_id`, `cmd`, `mChannel`, `mValue3`, `payload`),
+  zero-padded to a 16-byte boundary, encrypted with AES-128-ECB using the key
+  documented in `docs/findings.md` (not repeated here to avoid a second place
+  to keep in sync — see the script for the literal key and account ID
+  already in use). For the older binary family (currently just `1235`), the
+  plaintext is instead a raw `uint32 LE` value followed by the account-id
+  string, zero-padded to 128 bytes then to a 16-byte boundary — see
+  `build_legacy_command_packet()`.
 
 ### Known commands
 
@@ -421,7 +449,10 @@ f1 d0 <total_len:u16be> d1 00 <msgid:u16be> 58 5a 59 48 <12-byte subtype> <AES-1
 | 3519 | phone → base | **write verified** | `{"hr_advance_enable","hr_dangerous_down/up","hr_warning_down/up","hr_warning_down_real/up_real","o2_dangerous_down","o2_warning_down","o2_warning_down_real","oxy_advance_enable"}` | HR/SpO2 safety-alert thresholds. UI range for warning thresholds is roughly 40-250 bpm. Test with a small tweak, not by disabling (`*_advance_enable:0`). |
 | 3546 | phone → base | **write verified** | `{"mode":0\|1}` | Working Mode: `0` = Standard, `1` = Mute. |
 | 3509 | phone → base | read only so far | `{"bindStatus","birthdate","child_id","gender","height","name","race","weight"}` | Child/baby profile (the "Me → Child profile" screen). Contains personal info by design. |
-| 1201 | phone → base | read only, purpose unclear | `{"time_out":N,"user_name":"..."}` | Seen fired automatically, not tied to a specific UI action; may be account/session-related rather than a device setting. |
+| 1201 | phone → base | **write verified** | `{"time_out":1-4,"user_name":"..."}` | Plays the `DiDi.wav` volume-preview tone at the currently-stored speaker volume. `time_out==0` or `>=5` take a different tone path (`zx_hub_play_tone`, untested). |
+| 1235 (legacy binary wire format, see above) | phone → base | **write verified** | raw `uint32 LE` value, 1-26 | Base speaker volume (`APP_CMD_SET_HUB_SPK_VOLUME`). `scripts/set_volume.py <1-26>` does this plus the `1201` preview tone. |
+| 3500 | phone → base | **write verified** (read) | `{}`  → replies `{"scan_list":[{"dev_name","mac","rssi"}]}` | Base scans for nearby socks over its own BLE radio. The scan result that bound a sock no longer appears (filtered or already-bound). |
+| 3501 | phone → base | **write verified** | `{"mac":"<scan_list mac>"}` | Binds the sock at that MAC to the base. Must follow a *fresh* `3500` scan in the same session — a stale/no scan reliably fails ("unable to add sock", audible). `scripts/sock_pair.py` does both steps. |
 | — (bulk params dump) | base → phone | read only | `{"params":[{"dev_type","param_type","param_value"}, ...],"main_sw_version","sec_sw_version"}` | Fragmented across multiple ~1032-byte packets + a short terminator. 77 params observed. `param_type 3519` is the packed form of the `cmd 3519` thresholds; `param_type 1176` is the base's LAN IP; `param_type 1296` is the region code. Use this to verify a write actually took effect — read the relevant `param_type` back rather than trusting the ack alone. See `docs/params.md` for the full table of every ID seen, including the 56 since-named-but-unverified rows. |
 
 A command's JSON field name doesn't necessarily match the closest-looking

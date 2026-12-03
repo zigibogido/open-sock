@@ -1,4 +1,18 @@
-# Resume here (2026-12-01 handover — BLE pairing + LAN control now fully working end-to-end)
+# Resume here (2026-12-03 handover — sock pairing + volume done; p2p_license cracked; did_id and sec_code open)
+
+**Start here, supersedes the 2026-12-01 handover below for current priorities** (that one's still accurate on BLE pairing/LAN control, just no longer the newest state).
+
+**Done this session:**
+- **Sock-to-base pairing**: `scripts/sock_pair.py` (cmd 3500 scan, then 3501 bind with the scan_list MAC). No app involved.
+- **Base speaker volume + preview tone**: `scripts/set_volume.py` (cmd 1235, a legacy raw-binary wire format distinct from the JSON commands — see "VOLUME WRITE WORKS" and "VOLUME CONFIRMATION TONE SOLVED" entries below for the real P2P header format, cross-referenced against `eufy-security-client`).
+- **Major: found the actual device-side PPCS library** (`libPPCS_API.so`, inside `rootfs_full.bin`'s 69 concatenated binaries — previously thought missing) and **cracked `p2p_license`'s checksum algorithm**: it's fully derivable from `p2p_did` alone, no server secret. See "BREAKTHROUGH: p2p_license is fully derivable..." below for the real substitution tables and algorithm.
+- Found and fixed three real bugs in the `sec_code`/`sec_ts` algorithm reconstruction (parked previously); still doesn't reproduce a real captured value even with all three fixed — genuinely parked now, see "sec_code: third real bug found..." below.
+
+**Open thread, read before trusting `did_id`-related results**: live bisection testing today (variants 3-6) showed `did_id`, `p2p_did`, and `p2p_license` each independently blocking LAN when faked — but a **positive control on that same test rig (this sandbox as the `as_domain` target, on home Wi-Fi) also failed with a byte-for-byte unmodified real response**. This means variants 3-6 are NOT confirmed evidence of anything; see the "CORRECTION" and "Rig investigation" entries at the very end of this file. Before relying on any did_id/p2p_did/p2p_license live-test conclusion from today, either re-run with a genuine factory reset first, or isolate whether the rig problem is "sandbox vs phone" or "home Wi-Fi vs hotspot" (the one historically-clean success used a phone-hosted logger on a hotspot). The `p2p_license` algorithm crack itself is NOT affected by this — it used a real captured pair from an earlier genuine session, not this rig.
+
+**Base's live state at end of session**: left on a random test account from the rig-investigation controls. Needs `ble_adb_pair.py --account real --wifi-env work/secrets/pairing.env` (fresh pairing-mode button press) to restore normal operation before next use.
+
+
 
 **Start here.** Headline result from this session: this project can now pair a
 factory-reset T8351 base from scratch — BLE only, zero cloud/TLS contact —
