@@ -2254,3 +2254,10 @@ Looked for a way to automate the bisection-test loop (currently needs a physical
 - Found the exact function: `sig_key_proces(param_1)` in hub_daemon.elf, called with `param_1==0x11` (guarded by `g_is_hub2_mini` being true for this hardware -- an internal variant flag, unrelated to the retail "T8351" name) is exactly the physical-button-hold handler. It calls `mcu_SendBLEAdvertiseCtlReq(1)` (or `mcu_SendBLEAdvertiseWithVendorDataCtlReq` if `is_mcu_enable_encrypt_feature`) over UART to the BLE MCU, plays `add_HB_ready.wav`, sets `g_ble_net_setting_timeout = now + 0xb4` (180s pairing window), and sets `hub_bind_process=1`.
 - **Checked every caller of `sig_key_proces`: only `main()`** (its own startup key-event dispatch table, 6 call sites for different key codes). **Zero callers from `parse_app_js_cmd` or anywhere in the PPCS/LAN command dispatcher.** So there is no local network command, BLE write, or app-triggerable path to this function -- it is purely fed by a hardware key-press signal (GPIO or a message from a separate button-handling MCU, not traced further), neither of which this project can inject without physical or UART access to the device.
 - **Conclusion: pairing-mode entry cannot be automated remotely with what's available in this sandbox.** The physical button hold (or factory reset) stays a hard requirement for every bisection-test cycle.
+
+## Queued bisection variants (not yet run) -- next session or next pairing-mode press
+- Variant 6: real p2p_did/p2p_license, FAKE push_did/push_license only (independent of p2p_did/p2p_license, which have always been mirrored/real together so far).
+- Variant 7: real p2p_did/p2p_license, FAKE ndt_did/ndt_license only.
+- Variant 8: everything real except `status` (never touched in any variant).
+- Variant 9: everything real except `wakeup_flag` (never touched in any variant).
+- Each needs its own fresh pairing-mode button press -- confirmed no software/network way to trigger pairing mode exists (see entry above).
