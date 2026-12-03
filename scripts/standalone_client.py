@@ -89,7 +89,7 @@ def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
     pad = (-len(j)) % 16
     plain = j + b'\x00' * pad
     ct = aes_ecb_encrypt(plain)
-    subtype = COMMAND_SUBTYPES.get(cmd_obj['cmd'], DEFAULT_SUBTYPE)
+    subtype = bytes.fromhex(_os.environ['SUBTYPE_HEX']) if _os.environ.get('SUBTYPE_HEX') else COMMAND_SUBTYPES.get(cmd_obj['cmd'], DEFAULT_SUBTYPE)
     sub = bytes.fromhex('585a5948') + subtype
     body = bytes.fromhex('d100') + msgid.to_bytes(2, 'big') + sub + ct
     total_len = len(body)
@@ -110,7 +110,7 @@ def build_legacy_command_packet(cmd: int, value: int, msgid: int) -> bytes:
     pad = (-len(plain)) % 16
     plain += b'\x00' * pad
     ct = aes_ecb_encrypt(plain)
-    subtype = COMMAND_SUBTYPES.get(cmd, DEFAULT_SUBTYPE)
+    subtype = bytes.fromhex(_os.environ['SUBTYPE_HEX']) if _os.environ.get('SUBTYPE_HEX') else COMMAND_SUBTYPES.get(cmd, DEFAULT_SUBTYPE)
     sub = bytes.fromhex('585a5948') + subtype
     body = bytes.fromhex('d100') + msgid.to_bytes(2, 'big') + sub + ct
     total_len = len(body)
