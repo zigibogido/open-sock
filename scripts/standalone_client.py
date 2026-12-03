@@ -97,24 +97,26 @@ def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
     return header + body
 
 
-def build_legacy_command_packet(cmd: int, value: int, msgid: int) -> bytes:
-    """Build a raw-binary (non-JSON) command packet for the older
-    "1200-range" command family (e.g. 1235 speaker volume), reverse
-    engineered from hub_daemon.elf's zx_p2p_command_read dispatcher:
-    plaintext is a raw uint32 LE value followed by a NUL-terminated
-    account-id string (NOT JSON) -- this family never parses the
-    payload as JSON at all, confirmed via raw MIPS disassembly.
-    UNVERIFIED as a real write yet -- diagnostic attempt."""
+def build_legacy_command_packet(cmd: int, value: int, msgid: int, channel: int = 255) -> bytes:
+    """Raw-binary "1200-range" command (e.g. 1235 speaker volume).
+
+    Layout follows eufy-security-client's buildIntCommandPayload (see
+    docs/findings.md, 2026-12-03): the 12 bytes after the XZYH tag are
+    <wire commandType u16 LE = the cmd itself> <dataLen u16 LE> 0000 0100
+    <channel> <encType=1> 0000, and the plaintext is uint32 LE value + the
+    account string zero-padded to 128 bytes, then zero-padded to 16.
+    (JSON commands instead ride inside commandType 1350 = CMD_SET_PAYLOAD.)"""
     import struct
-    plain = struct.pack('<I', value) + ACCOUNT_ID.encode() + b'\x00'
-    pad = (-len(plain)) % 16
-    plain += b'\x00' * pad
+    plain = struct.pack('<I', value) + ACCOUNT_ID.encode().ljust(128, b'\x00')
+    plain += b'\x00' * ((-len(plain)) % 16)
     ct = aes_ecb_encrypt(plain)
-    subtype = bytes.fromhex(_os.environ['SUBTYPE_HEX']) if _os.environ.get('SUBTYPE_HEX') else COMMAND_SUBTYPES.get(cmd, DEFAULT_SUBTYPE)
+    subtype = (struct.pack('<HH', cmd, len(ct)) + bytes.fromhex('0000' '0100')
+               + bytes([channel, 1]) + b'\x00\x00')
+    if _os.environ.get('SUBTYPE_HEX'):
+        subtype = bytes.fromhex(_os.environ['SUBTYPE_HEX'])
     sub = bytes.fromhex('585a5948') + subtype
     body = bytes.fromhex('d100') + msgid.to_bytes(2, 'big') + sub + ct
-    total_len = len(body)
-    header = bytes.fromhex('f1d0') + total_len.to_bytes(2, 'big')
+    header = bytes.fromhex('f1d0') + len(body).to_bytes(2, 'big')
     return header + body
 
 
