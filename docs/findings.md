@@ -9,6 +9,7 @@ entries below (all dated 2026-12-01) for the full byte-level story.
 `README.md`'s "Project goals" section has been updated to match.
 
 **What's confirmed and working, concretely:**
+- **Sock-to-base pairing DONE (2026-12-03):** `scripts/sock_pair.py` (cmd 3500 scan, then cmd 3501 bind with the scan_list MAC) paired a sock to a factory-reset base with no app. Details in the "SOCK PAIRING WORKS FROM OUR OWN CLIENT" entry near the end. Sock telemetry is dev_type 44 (3512 = moving state responds to motion). Supersedes the earlier "sock still to pair" TODOs below.
 - BLE pairing crypto is fully reverse-engineered *and live-tested* against
   real hardware (not just passively decrypted from a capture): temp key =
   `sha256(serial)[:16]`, IV = `serial`, session key = `appKey XOR devkey`,
