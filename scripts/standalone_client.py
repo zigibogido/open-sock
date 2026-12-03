@@ -257,6 +257,21 @@ def main():
                 else:
                     cmd_pkt = build_command_packet(TEST_CMD_OBJ, cmd_msgid)
                     print(f'[>] sent WRITE command (cmd {TEST_CMD_OBJ.get("cmd")}) msgid={cmd_msgid} (0x{cmd_msgid:04x}): {json.dumps(TEST_CMD_OBJ)}')
+                if 'legacy_value' in TEST_CMD_OBJ and _os.environ.get('APP_STYLE'):
+                    # mimic the real app (see docs/findings.md 2026-12-03): an unencrypted
+                    # all-zero query of the same cmd first, then the write sent 5x
+                    import struct as _st
+                    qsub = bytes.fromhex('585a5948') + _st.pack('<HH', TEST_CMD_OBJ['cmd'], 132) + bytes.fromhex('00000100ff000100')
+                    qbody = bytes.fromhex('d100') + cmd_msgid.to_bytes(2, 'big') + qsub + b'\x00' * 132
+                    s.sendto(bytes.fromhex('f1d0') + len(qbody).to_bytes(2, 'big') + qbody, base_addr)
+                    print('[>] sent app-style plaintext query')
+                    status_msgid += 1
+                    time.sleep(0.3)
+                    cmd_msgid = status_msgid
+                    cmd_pkt = build_legacy_command_packet(TEST_CMD_OBJ['cmd'], TEST_CMD_OBJ['legacy_value'], cmd_msgid)
+                    for _ in range(4):
+                        s.sendto(cmd_pkt, base_addr)
+                        time.sleep(0.05)
                 s.sendto(cmd_pkt, base_addr)
                 status_msgid += 1
                 command_sent = True
