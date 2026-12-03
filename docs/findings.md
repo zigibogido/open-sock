@@ -2280,3 +2280,31 @@ Re-examined `work/firmware/rootfs_full.bin`'s full set of 69 concatenated raw EL
 - **The three lookup tables (`APILicenseMatrix`, `_PPPP`, `_RTOS`) are NOT static data in the binary -- they live in `.bss`** (file size 0x3bc vs memory size 0x17b74 for their containing segment; their addresses fall past the file-backed region, confirmed via raw ELF program-header inspection), meaning they're generated at runtime by an init function not yet located/traced. This is the next concrete target if this is pursued further.
 - **No bypass flag found**: searched this binary for any "skip license"/"LAN only"/"no license"/debug-license string -- nothing. The local LAN responder (UDP 32108, the `f1 xx` framing) appears to BE the PPCS/PPPP session itself, not a separate switch hub_daemon.elf could throw independently -- so "manually opening the LAN gate, bypassing the check" isn't separable from "making the real check pass" for this specific mechanism, short of patching the device's own binary in flash (needs root/UART, not available).
 - Still open, if pursued further: (1) find and reverse the matrix-fill/init function to get the three real substitution tables, (2) trace `PPPP_Listen_Do`'s own parameters back up through `hub_daemon.elf`'s call stack to confirm exactly which JSON fields (`p2p_did`, `did_id`, `p2p_license`, or some derivative) map to its `param_1`/`param_2`/`param_7` arguments -- not yet done, this session only established the function names and call chain, not the full parameter provenance.
+
+## BREAKTHROUGH: p2p_license is fully derivable from p2p_did alone -- cracked the real ThroughTek algorithm with the real substitution tables (2026-12-03)
+Extracted the three real 25-byte substitution tables (`APILicenseMatrix`/`_PPPP`/`_RTOS`, each a GLOBAL OBJECT symbol of size 25 per `readelf -s`, file-backed data -- the earlier ".bss, runtime-generated" read was wrong, caused by using Ghidra's rebased addresses instead of the ELF's own symbol-table addresses) from `libPPCS_API.so` (ELF #32 in `rootfs_full.bin`, see the entry above). Implemented `APILicensePickOne`/`APILicenseCalculate` in Python from the clean decompile, and traced `PPPP_Listen`'s DID-splitting code precisely: it calls `PPPP_Listen_Do(prefix, atoi(middle), tail, ...)`, and `PPPP_Listen_Do` truncates the prefix to 8 chars and feeds `(prefix8, middle_as_int)` into `DO_APILicenseCheck` -> `APILicenseCheck` -> `APILicenseCalculate`.
+
+- **Caught a real off-by-one**: `APILicenseCalculate`'s loop condition (`iVar3 != 6` evaluated and `iVar3` incremented in the SAME comma expression, before the loop body runs) means the six license characters are computed at **positions 1-6, not 0-5** as a naive reading suggests.
+- **With that fix, the "plain" (non-`_PPPP`, non-`_RTOS`) table variant reproduces our real cached `p2p_license` byte-for-byte from only `p2p_did`'s own prefix (first 8 chars) and middle numeric segment.** No `did_id`, no server secret, no sock/base bytes -- just string math over the DID the base already has.
+- **Practical implication: `p2p_license` is NOT an independent Eufy-issued secret -- it's a checksum of `p2p_did` itself**, computable offline. Confirms the earlier bisection result (variant 3: fake license alone, real DID -> rejected) was catching an INCONSISTENT pair, not validating an opaque server secret. This reframes the remaining blocker: if we can also produce (or legitimately obtain) a valid, Eufy-unregistered-but-locally-acceptable `p2p_did` and `did_id`, we may not need Eufy's server at all for local LAN control -- variant 2 already showed LAN activation itself needs no relay contact once local checks pass.
+- **Still open**: `did_id` was shown (variant 5) to be independently checked too, by some mechanism not yet identified -- it isn't one of the two inputs to this specific license checksum. Need to find what validates it (and whether it's similarly derivable, e.g. from `p2p_did`'s own middle segment) before this becomes a full "mint our own credentials" result. `push_did`/`ndt_did`/`push_license`/`ndt_license` also still untested independently.
+- Algorithm (Python), for reuse:
+  ```python
+  def pick_one(matrix25, s: bytes, p2: int, pos: int) -> int:
+      v = 0
+      for c in s:
+          v = matrix25[(v + c) % 25] + p2 + pos
+      for i in range(pos):
+          v = i + p2 + (v % matrix25[v % 25])
+      return v % 25
+
+  def calculate(matrix25, s: str, p2: int) -> str:
+      out = []
+      for pos in range(1, 7):          # positions 1..6, confirmed off-by-one
+          v = pick_one(matrix25, s.encode()[:8], p2, pos)
+          out.append('Z' if v == 14 else chr(v + ord('A')))
+      return ''.join(out)
+
+  # p2p_license = calculate(PLAIN_MATRIX, p2p_did.split('-')[0], int(p2p_did.split('-')[1]))
+  PLAIN_MATRIX = bytes.fromhex('030d023b3d4f171d43471f2b132529075311050b2f35596149')
+  ```
