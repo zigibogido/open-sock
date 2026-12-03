@@ -2308,3 +2308,13 @@ Extracted the three real 25-byte substitution tables (`APILicenseMatrix`/`_PPPP`
   # p2p_license = calculate(PLAIN_MATRIX, p2p_did.split('-')[0], int(p2p_did.split('-')[1]))
   PLAIN_MATRIX = bytes.fromhex('030d023b3d4f171d43471f2b132529075311050b2f35596149')
   ```
+
+## did_id puzzle: the string "did_id" does not appear anywhere in hub_daemon.elf -- contradicts variant 5's empirical result, needs a retest (2026-12-03)
+While investigating what validates `did_id` (to see if it's similarly derivable, following the `p2p_license` breakthrough above), searched `hub_daemon.elf` for the literal JSON key string `"did_id"` -- zero hits, anywhere in the binary (`strings` confirms it too, not just the xref search). `zx_hub_get_p2p_params` (the function that parses every other field by name, e.g. `zx_Json_GetString(iVar5,"p2p_did",0)`) never looks up `did_id` at all.
+
+This is a genuine contradiction with variant 5's live result (fake `did_id` alone, real everything else -> zero announce over 3 probes/3.5 min, the same rejection pattern as every other true positive this session). Possible explanations, none confirmed:
+- `did_id` is read positionally (via a generic JSON-array/object iterator, not a named-key lookup) somewhere not yet found, so a key-string search misses it.
+- Changing `did_id`'s digit count in that test altered the response JSON's byte length in a way that shifted something else in a hand-rolled parser (a real risk for this kind of code, but not confirmed).
+- A confound in that specific test run (stale pairing-mode window, session reuse, etc.) produced a false rejection unrelated to `did_id` at all.
+
+**Recommendation: retest variant 5 before trusting it** -- ideally with `did_id` changed to a value with the SAME digit count as the real one (my variant5 build used a random 7-digit int, which should already match length, but worth double-checking), and watched more carefully for confounds. Until retested, `did_id`'s status as an independently-checked field should be treated as unconfirmed, not settled.
