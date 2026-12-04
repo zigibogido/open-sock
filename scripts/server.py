@@ -124,6 +124,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._run(lambda: {'volume': eufy_client.read_volume(), 'min': 1, 'max': 26})
         if self.path == '/api/status':
             return self._send_json(200, {'ok': True, 'cache': _cache})
+        if self.path == '/api/setup-info':
+            # Lets the dashboard link to the pairing wizard without hardcoding
+            # its port -- EUFY_SETUP_PORT/EUFY_ENABLE_SETUP are main.py's own
+            # env vars for that component, read here too since this process
+            # doesn't otherwise know about it.
+            enabled = os.environ.get('EUFY_ENABLE_SETUP', '1').strip().lower() not in ('0', 'false', 'no', '')
+            port = int(os.environ.get('EUFY_SETUP_PORT', '8443'))
+            return self._send_json(200, {'ok': True, 'data': {'enabled': enabled, 'port': port}})
         if self.path.startswith('/api/history'):
             from urllib.parse import urlsplit, parse_qs
             qs = parse_qs(urlsplit(self.path).query)

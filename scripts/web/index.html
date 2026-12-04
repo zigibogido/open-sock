@@ -139,6 +139,16 @@
   <div class="sub">Talks directly to the base over the LAN. No Eufy app or cloud involved.</div>
   <div id="settings-load-status" class="status" style="margin:-10px 0 16px;"></div>
 
+  <div id="setup-link-card" class="card" style="display:none; margin-bottom:14px;">
+    <h2 style="margin-bottom:6px;">Pairing a new base?</h2>
+    <div class="sub" style="margin-bottom:10px;">Opens over HTTPS with a certificate this server generated itself, not
+      a publicly-trusted one -- your browser <em>will</em> show a "connection not private" warning the first time.
+      That's expected (Web Bluetooth requires HTTPS, but doesn't require the certificate to be trusted) and safe to
+      click through -- look for "Advanced" → "Proceed" on that warning page, not a dead end. Needs a phone or
+      laptop with Bluetooth, physically near the base.</div>
+    <a id="setup-link" href="#" target="_blank"><button type="button">Open pairing wizard</button></a>
+  </div>
+
   <div class="settings-grid">
   <div class="card">
     <h2>History</h2>
@@ -781,8 +791,18 @@ window.addEventListener('resize', () => renderAllCharts(lastSamples));
 // skeleton or flash) until the new data is in, per the dataviz skill.
 setInterval(() => loadHistory(currentMinutes, { keepFrame: true }), 60000);
 
+async function loadSetupLink() {
+  try {
+    const info = await api('/api/setup-info');
+    if (!info.enabled) return;
+    document.getElementById('setup-link').href = `https://${location.hostname}:${info.port}/`;
+    document.getElementById('setup-link-card').style.display = 'block';
+  } catch (e) { /* non-essential -- just skip showing the card */ }
+}
+
 loadCurrentSettings();
 loadHistory(currentMinutes);
+loadSetupLink();
 </script>
 </body>
 </html>
