@@ -25,12 +25,30 @@ def _env(name):
     return value
 
 
-KEY = _env("EUFY_AES_KEY").encode()
-if len(KEY) != 16:
-    raise SystemExit("EUFY_AES_KEY must be exactly 16 characters")
+# Deliberately NOT a hard crash at import time (previously `raise SystemExit`
+# here): eufy_client is imported by main.py's lan-api component, which
+# starts unconditionally alongside the setup wizard and fake cloud. A fresh,
+# never-paired container has no AES key yet -- that's exactly what the
+# pairing wizard is for -- so crashing the whole process before the wizard
+# ever got a chance to run would make a from-scratch self-host setup
+# impossible. Unset credentials now just mean the LAN-API calls that need
+# them fail individually (see _require_credentials below), while
+# setup/cloud/history keep working.
+_raw_key = _os.environ.get("EUFY_AES_KEY") or ''
+KEY = _raw_key.encode()
 BROADCAST_PORT = 32108
 BASE_IP = _os.environ.get('EUFY_BASE_IP', '10.10.10.10')
-ACCOUNT_ID = _env("EUFY_ACCOUNT_ID")
+ACCOUNT_ID = _os.environ.get("EUFY_ACCOUNT_ID")
+
+
+def _require_credentials():
+    if not _raw_key or not ACCOUNT_ID:
+        raise EufyBaseError(
+            'EUFY_AES_KEY/EUFY_ACCOUNT_ID not set -- pair this base first '
+            '(the setup wizard, or the manual extraction in README/findings.md), '
+            'then set them and restart.')
+    if len(KEY) != 16:
+        raise EufyBaseError('EUFY_AES_KEY must be exactly 16 characters')
 
 # 12-byte "subtype" placed right after the XZYH tag -- specific to each cmd,
 # extracted from real captured packets. See docs/protocol-findings.md's
@@ -125,6 +143,7 @@ class EufyBaseSession:
             self.sock = None
 
     def connect(self):
+        _require_credentials()
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
         self.sock = s
