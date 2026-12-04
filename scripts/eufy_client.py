@@ -372,5 +372,24 @@ def stop_alarm(duration: float = 8.0) -> dict:
 
 
 def read_volume() -> int:
-    """Speaker volume (param 1235, 1-26). Read-only: no local write known."""
+    """Speaker volume (param 1235, 1-26)."""
     return int(_param_map(read_params())[1235])
+
+
+def write_volume(volume: int, play_tone: bool = True, duration: float = 8.0) -> dict:
+    """Set speaker volume via the legacy cmd 1235 write (raw int, not a JSON
+    payload -- see scripts/set_volume.py, confirmed 2026-12-03), then
+    optionally play the preview tone (cmd 1201) like the app does."""
+    if not 1 <= volume <= 26:
+        raise ValueError('volume must be 1-26')
+    with EufyBaseSession() as sess:
+        res = sess.collect(duration=duration,
+                           write_cmd={'cmd': 1235, 'legacy_value': volume})
+        if play_tone:
+            sess.collect(duration=2.0,
+                         write_cmd={'cmd': 1201, 'payload': {'time_out': 2, 'user_name': ''}})
+    return {
+        'sent': {'cmd': 1235, 'legacy_value': volume},
+        'telemetry': res['telemetry'],
+        'params': res['params']['params'] if res['params'] else None,
+    }

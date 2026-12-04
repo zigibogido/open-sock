@@ -165,6 +165,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send_json(400, {'ok': False, 'error': 'on must be true or false'})
                 on = body['on']
                 return self._run(lambda: eufy_client.set_prompt(name, on))
+            if self.path == '/api/settings/volume':
+                volume = int(body['volume'])
+                play_tone = bool(body.get('play_tone', True))
+                return self._run(lambda: eufy_client.write_volume(volume, play_tone=play_tone))
             if self.path == '/api/alarm/stop':
                 return self._run(lambda: eufy_client.stop_alarm())
             if self.path == '/api/settings/alerts':

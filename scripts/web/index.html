@@ -173,6 +173,23 @@
       <div id="brightness-status" class="status"></div>
     </div>
 
+    <div class="subsection settings-card loading" id="card-volume">
+      <h2>Speaker volume</h2>
+      <div class="row">
+        <label for="volume">Level (1-26)</label>
+        <input type="range" id="volume" min="1" max="26" value="15">
+        <input type="number" id="volume-num" min="1" max="26" value="15">
+      </div>
+      <div class="checkbox-row">
+        <input type="checkbox" id="volume-tone" checked>
+        <label for="volume-tone" style="min-width:auto;">Play preview tone</label>
+      </div>
+      <div class="row" style="margin-top:10px;">
+        <button onclick="setVolume()">Apply</button>
+      </div>
+      <div id="volume-status" class="status"></div>
+    </div>
+
     <div class="subsection settings-card loading" id="card-alerts">
       <h2>Heart rate alert</h2>
       <div class="row"><label>Low / high (bpm)</label>
@@ -311,6 +328,30 @@ async function setBrightness() {
   } catch (e) { setStatus('brightness-status', e.message, false); }
 }
 
+document.getElementById('volume').addEventListener('input', e => {
+  document.getElementById('volume-num').value = e.target.value;
+});
+document.getElementById('volume-num').addEventListener('input', e => {
+  document.getElementById('volume').value = e.target.value;
+});
+
+async function setVolume() {
+  const volume = parseInt(document.getElementById('volume-num').value, 10);
+  const play_tone = document.getElementById('volume-tone').checked;
+  setStatus('volume-status', 'sending… (~8s, retries a few times over a lossy link)', true);
+  try {
+    const data = await api('/api/settings/volume', { method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ volume, play_tone }) });
+    const applied = (data.params || []).find(p => p.param_type === 1235);
+    if (applied && parseInt(applied.param_value, 10) === volume) {
+      setStatus('volume-status', `confirmed: base now reports ${applied.param_value}`, true);
+    } else {
+      setStatus('volume-status',
+        `sent, but readback shows ${applied ? applied.param_value : 'unknown'} (wanted ${volume}) — try again`, false);
+    }
+  } catch (e) { setStatus('volume-status', e.message, false); }
+}
+
 async function setMovement() {
   const move_threshold = parseInt(document.getElementById('move-threshold').value, 10);
   setStatus('movement-status', 'sending… (~8s, retries a few times over a lossy link)', true);
@@ -405,6 +446,15 @@ async function loadCurrentSettings() {
       markFailed('card-brightness');
     }
 
+    const volume = paramValue(params, 1235);
+    if (volume !== null) {
+      document.getElementById('volume').value = volume;
+      document.getElementById('volume-num').value = volume;
+      markLoaded('card-volume');
+    } else {
+      markFailed('card-volume');
+    }
+
     // param_type 3520, not 3516, is the wire identity of this value -- see docs/protocol-findings.md.
     const moveThreshold = paramValue(params, 3520);
     if (moveThreshold !== null) {
@@ -451,6 +501,7 @@ async function loadCurrentSettings() {
     setStatus('settings-load-status', 'loaded current settings ' + new Date().toLocaleTimeString(), true);
   } catch (e) {
     markFailed('card-brightness');
+    markFailed('card-volume');
     markFailed('card-movement');
     markFailed('card-alerts');
     markFailed('card-mode');
