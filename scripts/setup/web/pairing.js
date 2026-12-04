@@ -18,7 +18,6 @@
 const WRITE_UUID = '8c858001-0302-41c5-b46e-cf057c562025';
 const NOTIFY_UUID = '8c858002-0302-41c5-b46e-cf057c562025';
 
-const OPID_SWITCH_TO_TEMP_KEY = 30; // device -> app, decrypted JSON has {opId:30}
 
 const FRAME_MAGIC = [0xff, 0x09];
 const FRAME_TAIL_MARKER = 0xc0;
@@ -131,20 +130,34 @@ class OldProductBleSession {
     return this.appGenKey;
   }
 
+  // msg_id=7 payload is the RAW 16-byte appKey, AES-CBC/PKCS5 under the
+  // temp key -- NOT a JSON {opId:27,appKey} envelope, and NOT sent in
+  // response to any opId=30 prompt from the device (there isn't one to
+  // wait for -- see connect()'s comment). This exact shape is the one
+  // confirmed live against a real base, ble_pair_direct.py (2026-12-02);
+  // the JSON-envelope version this used to send was reconstructed from
+  // decompiled app code and never actually verified against a device --
+  // see ble_pairing_client.py's own "untested in practice" status note,
+  // which is exactly what this was silently inheriting.
   async buildSendAppKeyFrame() {
     await this._tempKeyReady;
     if (!this.appGenKey) this.genAppKey();
-    this.aesKey = this.tempKey; // device told us (opId=30) to use the temp key
-    const payload = await this.encryptJson({ opId: 27, appKey: hex(this.appGenKey) });
-    return frameMessage(payload, this.nextMsgId());
+    const ct = await aesCbcEncrypt(this.appGenKey, this.iv, this.tempKey);
+    return frameMessage(ct, 7);
   }
 
-  async consumeDeviceKeyResponse(msg) {
-    let devKeyHex = msg.devkey || msg.devKey || '';
-    if (devKeyHex.length % 2 !== 0) devKeyHex = '0' + devKeyHex;
-    const devKey = devKeyHex ? Uint8Array.from(devKeyHex.match(/../g).map((b) => parseInt(b, 16))) : new Uint8Array();
+  // Reply plaintext is a bare ASCII hex string (the device's devkey), not
+  // JSON -- also confirmed live, same source as above. `rawBody` is the
+  // still-encrypted frame body; decrypted here under the temp key, which
+  // the device keeps using for this one reply.
+  async consumeDeviceKeyResponse(rawBody) {
+    const pt = await aesCbcDecrypt(rawBody, this.iv, this.tempKey);
+    let end = pt.length;
+    while (end > 0 && pt[end - 1] === 0) end -= 1;
+    const hexStr = new TextDecoder().decode(pt.slice(0, end));
+    const devKey = Uint8Array.from((hexStr.match(/../g) || []).map((b) => parseInt(b, 16)));
     if (devKey.length !== this.appGenKey.length) {
-      throw new Error(`devkey length ${devKey.length} != appGenAesKey length ${this.appGenKey.length}`);
+      throw new Error(`devkey length ${devKey.length} != appGenKey length ${this.appGenKey.length}`);
     }
     this.aesKey = Uint8Array.from(this.appGenKey.map((b, i) => b ^ devKey[i]));
     return this.aesKey;
@@ -211,12 +224,9 @@ async function connect({ deviceSn, onStep }) {
   const server = await device.gatt.connect();
   const service = await server.getPrimaryService('8c858000-0302-41c5-b46e-cf057c562025');
   // Notify subscribed first, write characteristic resolved after: the
-  // device pushes its opId=30 prompt unprompted right after connecting,
-  // one-shot, not retried -- every extra round trip here (write char
-  // lookup, event listener setup) before startNotifications() resolves
-  // is a window where that push can be sent and missed. Python/bleak's
-  // proven sequence has the same gap but it's small enough there not to
-  // matter; a browser's Web Bluetooth stack adds more hops per call.
+  // Notify subscribed before the write characteristic is even resolved,
+  // so nothing from the device can be missed between connecting and
+  // sending the next step below.
   const notifyChar = await service.getCharacteristic(NOTIFY_UUID);
   const queue = new NotifyQueue();
   notifyChar.addEventListener('characteristicvaluechanged', (ev) => {
@@ -228,25 +238,20 @@ async function connect({ deviceSn, onStep }) {
   const session = new OldProductBleSession(deviceSn);
   const write = (frame) => writeChar.writeValueWithoutResponse(frame);
 
-  onStep('Waiting for switch-to-temp-key prompt (opId=30)...');
-  await session._tempKeyReady;
-  session.aesKey = session.tempKey;
-  let raw = await queue.pop(15000);
-  let { body } = unframeMessage(raw);
-  let msg = await session.decryptJson(body);
-  if (msg.opId !== OPID_SWITCH_TO_TEMP_KEY) {
-    console.warn('expected opId=30, got', msg);
-  }
-
-  onStep('Sending app key (opId=27)...');
+  // No opId=30 "switch to temp key" prompt is awaited here -- that gate
+  // came from ble_pairing_client.py's reconstruction of the decompiled
+  // app logic, which that file's own docstring flags as "unverified in
+  // practice." The actually-proven-live sequence (ble_pair_direct.py,
+  // 2026-12-02) just sends the appKey immediately after connecting, with
+  // no precondition -- waiting for a push that may not reliably arrive
+  // is exactly what was producing this page's "notify timeout" failures.
+  onStep('Sending app key (msg_id=7)...');
   await write(await session.buildSendAppKeyFrame());
 
-  onStep('Waiting for device key response (opId=28)...');
-  raw = await queue.pop(15000);
-  ({ body } = unframeMessage(raw));
-  session.aesKey = session.tempKey; // still temp key for this one message
-  msg = await session.decryptJson(body);
-  await session.consumeDeviceKeyResponse(msg);
+  onStep('Waiting for device key response...');
+  const raw = await queue.pop(15000);
+  const { body } = unframeMessage(raw);
+  await session.consumeDeviceKeyResponse(body);
   onStep('Session key derived.');
 
   return { device, server, session, write, queue };
