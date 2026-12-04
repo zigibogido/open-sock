@@ -1,0 +1,102 @@
+# Self-hosted replacement -- architecture plan (drafted 2026-12-04)
+
+Not findings -- this is the forward-looking plan discussed with the user, kept
+separate from `docs/findings.md` so empirical results and design decisions
+don't get mixed. Supersede this file in place as the plan evolves; don't
+append a parallel "v2" doc.
+
+## Components
+
+1. **Server: a single Docker container.** Runs the fake-cloud HTTP endpoints
+   (`bind_hub`, `update_hub_info`, `cipher/generate`, `upload_hub_params`,
+   `get_p2p_connectinfo`, `check_hub`, `unbind_hub_force`) plus the LAN PPCS
+   listener on UDP 32108, reusing/extending `tools/tcp_logger.py` and
+   `scripts/standalone_client.py`. Both transports can live in one container;
+   no reason to split them.
+2. **Setup: a web UI served by the container**, used from a phone or
+   computer for the one-time BLE pairing step. See "Secure-context
+   workaround" below -- Web Bluetooth needs this to work at all.
+3. **Notifications: Home Assistant integration**, not a native app. HA
+   already provides push notifications (via its own companion app),
+   dashboards, history and automation triggers; building and maintaining
+   push infra (APNs/FCM, app-store accounts) for a bespoke native app is a
+   much bigger surface for no real gain here. Expose telemetry/events via
+   MQTT discovery or a small custom HA component.
+4. **Ongoing settings/stats: a web UI.** No BLE needed post-pairing --
+   everything after setup is plain LAN UDP (port 32108) or HA/MQTT, so this
+   has no secure-context requirement and works fine over plain HTTP.
+
+## iOS: no Web Bluetooth, and switching browsers does not fix it
+
+Every browser on iOS is required to run on WebKit (outside the EU; and even
+under the EU's DMA-forced alternative engines, no shipped browser has added
+Web Bluetooth support). WebKit itself has never implemented the Web
+Bluetooth API. So "install Chrome on your iPhone" does not help.
+
+**Plan (first implementation): don't solve this for iOS at all.** BLE is only
+needed once, for pairing. Everything after setup (web UI, HA) needs no BLE.
+So an iPhone-only household just needs *something* with a Bluetooth radio
+and a Web-Bluetooth-capable browser for the two-minute pairing step:
+
+- an Android phone (Chrome/Edge), or
+- any desktop/laptop with Bluetooth (Chrome/Edge, any OS), or
+- the CLI fallback below, for advanced users with neither.
+
+A wrapped app (Capacitor/Cordova + a native BLE plugin, reusing the same
+pairing-page JS) or a thin native Swift pairing-only companion are both
+viable later if "no borrowing another device" becomes a real requirement --
+not needed for v1.
+
+## CLI fallback (advanced users)
+
+`scripts/ble_pair_direct.py` already does the whole pairing handshake
+directly over BlueZ (`bleak`), no browser and no secure-context requirement
+at all. Document this as the always-available fallback path, independent of
+the web UI's Web Bluetooth limitations.
+
+## Secure-context workaround for the setup page
+
+Web Bluetooth only runs in a "secure context": `https:` (any cert, including
+self-signed -- the browser just checks the scheme, not CA trust) or the
+literal hostname `localhost`/loopback. A container's setup page served as
+plain `http://<lan-ip>:<port>` will silently have no Bluetooth API at all --
+`navigator.bluetooth` won't exist, so fail early and visibly rather than
+letting the pairing button do nothing.
+
+**Chosen approach: container generates its own self-signed TLS cert on first
+boot and serves the setup page over HTTPS on that cert.**
+
+- On first run, generate a self-signed cert (and a stable key) for the
+  container's LAN IP/hostname, persisted in the container's volume so it
+  doesn't regenerate (and re-trigger the browser warning) on every restart.
+- Serve the pairing wizard at `https://<container-ip>:<port>/setup`. The
+  browser will show an interstitial ("Your connection is not private" /
+  "Proceed to <ip> (unsafe)"). This is expected and fine: `isSecureContext`
+  only cares about the scheme, not whether the user's browser trusts the
+  CA, so once they click through, Web Bluetooth works normally.
+- The setup page itself should explain this warning *before* the user hits
+  it (e.g. a short "why am I seeing this" line above the pairing button),
+  so it doesn't read as a sign something's broken or malicious.
+- Explicitly rejected for v1: a loopback/`localhost` tunnel (e.g.
+  `adb reverse`/SSH port-forward) -- works for Android-over-adb but doesn't
+  generalize to "any phone on the LAN," so it's not a real fix, just a
+  developer-only trick. Also rejected: requiring a real CA-signed cert
+  (Let's Encrypt, mkcert-distributed local CA) -- unnecessary complexity for
+  a LAN-only one-time setup step; revisit only if the self-signed warning
+  proves to be a real adoption blocker.
+- On page load, feature-detect (`if (!navigator.bluetooth) ...`) and show a
+  clear "this browser/connection can't do Bluetooth setup -- use the CLI
+  fallback or a different device" message rather than a silently dead
+  button, covering both the "forgot HTTPS" and "iOS browser" cases with one
+  code path.
+
+## Network isolation (user's own deployment, documented for others too)
+
+Already covered in `docs/findings.md`'s recent entries: the base's own
+liveness checks (NTP, ip-echo) are known-fakeable/blockable, and a custom
+`as_domain` fully redirects the cloud API path, but a fully-internet-dark
+pairing + extended-operation run combining *all* of this (custom domain +
+blocked NTP/ip-echo/relay/beacon simultaneously) has not been run end to end
+-- treat that as an open validation item before documenting "internet-free"
+as a supported mode for other users, even though the user's own planned
+deployment (dedicated locked-down AP) doesn't strictly need that proof first.
