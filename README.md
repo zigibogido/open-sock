@@ -319,8 +319,9 @@ Copy `.env.example` to `.env` and fill it in, or build the image yourself with `
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `EUFY_AES_KEY` | unset | 16-character device key; only needed if you extracted it manually (see `docs/findings.md`) instead of using the pairing wizard below |
-| `EUFY_ACCOUNT_ID` | unset | account ID used in command packets; same caveat as above |
+| `EUFY_AES_KEY` | unset | 16-character device key; overrides whatever the pairing wizard derived, for manual extraction (see `docs/findings.md`) or pinning a specific base |
+| `EUFY_ACCOUNT_ID` | unset | account ID used in command packets; same override relationship as above |
+| `EUFY_CREDENTIALS_PATH` | `/data/active_base.json` | where the pairing wizard persists the derived AES key + account id; `eufy_client.py` reads it when the env vars above aren't both set |
 | `EUFY_BASE_IP` | `10.10.10.10` | IP address of the base on your network |
 | `EUFY_BIND_HOST` | `0.0.0.0` | address the web UI and API listen on |
 | `EUFY_PORT` | `8420` | port for the web UI and API |
@@ -334,7 +335,7 @@ Copy `.env.example` to `.env` and fill it in, or build the image yourself with `
 | `EUFY_MQTT_HOST` | unset | if set, publishes telemetry to Home Assistant via MQTT discovery |
 | `EUFY_CLOUD_DOMAIN` | unset | overrides the pairing wizard's auto-derived `as_domain` (`http://<wizard's own host>:<EUFY_CLOUD_PORT>`); set this if `cloud_server.py` is bound to a different address than the wizard itself (e.g. a multi-homed host where the wizard is reached on your LAN but the cloud listener is deliberately restricted to the base's own isolated network) |
 
-Without `EUFY_AES_KEY`/`EUFY_ACCOUNT_ID` set, the container still starts fine -- the dashboard, fake-cloud and pairing wizard all come up -- but LAN API calls return a clear error until a base has actually been paired (via the wizard, or manual extraction).
+Without `EUFY_AES_KEY`/`EUFY_ACCOUNT_ID` set, the container still starts fine -- the dashboard, fake-cloud and pairing wizard all come up -- but LAN API calls return a clear error until a base has actually been paired. Once it is (via the wizard), the derived credentials are picked up automatically, no restart needed; manual extraction (`docs/findings.md`) remains available as an override via the env vars above.
 
 ### Minimal setup (single LAN, no network isolation)
 
