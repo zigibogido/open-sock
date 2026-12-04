@@ -210,14 +210,20 @@ async function connect({ deviceSn, onStep }) {
   onStep('Connecting GATT...');
   const server = await device.gatt.connect();
   const service = await server.getPrimaryService('8c858000-0302-41c5-b46e-cf057c562025');
-  const writeChar = await service.getCharacteristic(WRITE_UUID);
+  // Notify subscribed first, write characteristic resolved after: the
+  // device pushes its opId=30 prompt unprompted right after connecting,
+  // one-shot, not retried -- every extra round trip here (write char
+  // lookup, event listener setup) before startNotifications() resolves
+  // is a window where that push can be sent and missed. Python/bleak's
+  // proven sequence has the same gap but it's small enough there not to
+  // matter; a browser's Web Bluetooth stack adds more hops per call.
   const notifyChar = await service.getCharacteristic(NOTIFY_UUID);
-
   const queue = new NotifyQueue();
   notifyChar.addEventListener('characteristicvaluechanged', (ev) => {
     queue.push(new Uint8Array(ev.target.value.buffer));
   });
   await notifyChar.startNotifications();
+  const writeChar = await service.getCharacteristic(WRITE_UUID);
 
   const session = new OldProductBleSession(deviceSn);
   const write = (frame) => writeChar.writeValueWithoutResponse(frame);
