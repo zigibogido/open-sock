@@ -244,10 +244,16 @@ document.getElementById('pair-btn').addEventListener('click', async () => {
 
   try {
     const timeZone = await lookupTimeZone();
+    // Must be cloud_server.py's own HTTP port (8080 by default), not this
+    // page's own HTTPS port -- the base speaks plain HTTP to whatever
+    // as_domain it's given (confirmed live, see docs/findings.md).
+    const domainResp = await fetch('/api/cloud-domain');
+    const { as_domain } = await domainResp.json();
+    log(`Base will report to: ${as_domain}`);
     const result = await EufyPairing.finishPairing(handle, {
       ssid, psk, account,
       countryCode: guessCountryCode(),
-      asDomain: window.location.origin,
+      asDomain: as_domain,
       timeZone,
       onStep: log,
     });

@@ -12,6 +12,7 @@ station_sn this base reported so cloud/registry.py can mint its identity
 on the base's first real get_p2p_connectinfo call.
 """
 import json
+import os
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,6 +37,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith('/api/timezone'):
             return self._handle_timezone()
+        if self.path == '/api/cloud-domain':
+            return self._handle_cloud_domain()
         rel = self.path.lstrip('/') or 'index.html'
         target = (WEB_DIR / rel).resolve()
         if WEB_DIR.resolve() not in target.parents and target != WEB_DIR.resolve():
@@ -67,6 +70,18 @@ class Handler(BaseHTTPRequestHandler):
             'field': tz_posix.eufy_time_zone_field(iana),
             'suffix_confirmed': False,
         })
+
+    def _handle_cloud_domain(self):
+        # The base speaks plain HTTP (no TLS) to whatever scheme/host/port
+        # msg_id 5's as_domain gives it -- confirmed live, see
+        # docs/findings.md's "Open question 3 RESULT" (2026-12-01). It must
+        # be cloud_server.py's port (EUFY_CLOUD_PORT, default 8080), NOT
+        # this HTTPS setup server's own port -- those are two different
+        # components in main.py. Host comes from the request itself so
+        # this works whether the wizard was reached by IP or hostname.
+        host = (self.headers.get('Host') or 'localhost').split(':')[0]
+        cloud_port = os.environ.get('EUFY_CLOUD_PORT', '8080')
+        return self._send_json(200, {'ok': True, 'as_domain': f'http://{host}:{cloud_port}'})
 
     def do_POST(self):
         if self.path != '/api/pair-complete':
