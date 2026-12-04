@@ -66,12 +66,6 @@ function utf8(str) {
   return new TextEncoder().encode(str);
 }
 
-function zeroAlign16(bytes) {
-  const pad = (16 - (bytes.length % 16)) % 16;
-  if (pad === 0) return bytes;
-  return new Uint8Array([...bytes, ...new Uint8Array(pad)]);
-}
-
 async function sha256First16(bytes) {
   const digest = await crypto.subtle.digest('SHA-256', bytes);
   return new Uint8Array(digest).slice(0, 16);
@@ -112,10 +106,18 @@ class OldProductBleSession {
     return this._msgId;
   }
 
+  // Plain PKCS5 over compact JSON, NO zero-align first -- confirmed live
+  // (docs/findings.md, "Session-key mismatch RESOLVED", 2026-12-01: this
+  // exact zero-align-then-PKCS5 double-padding was the bug that entry
+  // fixed for msg_id 1/4/5, which is every call site of this method).
+  // The decompiled app code's own getEncryptBytes/getDecryptBytes DOES
+  // zero-pad before its cipher's padding -- but real captured traffic for
+  // these three message types doesn't show that extra layer, so either a
+  // different code path builds them, or the zero-pad is specific to some
+  // other message class. Trust the captures, not the decompile, here.
   async encryptJson(obj) {
     const raw = utf8(JSON.stringify(obj));
-    const aligned = zeroAlign16(raw);
-    return aesCbcEncrypt(aligned, this.iv, this.aesKey);
+    return aesCbcEncrypt(raw, this.iv, this.aesKey);
   }
 
   async decryptJson(ciphertext) {
@@ -171,8 +173,12 @@ class OldProductBleSession {
     return frameMessage(payload, this.nextMsgId());
   }
 
+  // Same "no zero-align" finding as encryptJson() -- msg_id 3 is PKCS5
+  // over the raw serial string directly. A no-op in practice since the
+  // serial is always exactly 16 bytes, but matching the confirmed format
+  // exactly rather than relying on that coincidence.
   async buildSerialFrame() {
-    const raw = zeroAlign16(utf8(this.deviceSn));
+    const raw = utf8(this.deviceSn);
     const ct = await aesCbcEncrypt(raw, this.iv, this.aesKey);
     return frameMessage(ct, this.nextMsgId());
   }
@@ -274,9 +280,13 @@ async function connect({ deviceSn, onStep }) {
 // capture) -- until a final {scanlist_num: N} marks the end of the burst.
 async function scanWifi(handle, countryCode, { timeoutMs = 15000 } = {}) {
   const { session, write, queue } = handle;
+  // No zero-align here either -- not independently confirmed for this
+  // specific message the way msg_id 1/3/4/5 are (see encryptJson()'s
+  // comment), but every other message type in this protocol turned out
+  // not to use it, so dropping it here too rather than keeping the one
+  // remaining guess inconsistent with everything else now fixed.
   const trigger = utf8(`${session.deviceSn},${countryCode}`);
-  const aligned = zeroAlign16(trigger);
-  const ct = await aesCbcEncrypt(aligned, session.iv, session.aesKey);
+  const ct = await aesCbcEncrypt(trigger, session.iv, session.aesKey);
   await write(frameMessage(ct, session.nextMsgId()));
 
   const results = [];
