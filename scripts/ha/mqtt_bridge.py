@@ -36,7 +36,13 @@ def _publish_discovery(client):
 
 def run(shutdown_event):
     import paho.mqtt.client as mqtt  # extra dependency, only needed in this module
-    client = mqtt.Client()
+    try:
+        # paho-mqtt >=2.0 made this a required constructor arg; VERSION2 is
+        # safe here since this module defines no on_connect/on_message
+        # callbacks whose signature changed between API versions.
+        client = mqtt.Client(callback_api_version=mqtt.CallbackAPIVersion.VERSION2)
+    except AttributeError:
+        client = mqtt.Client()  # paho-mqtt <2.0
     client.connect(MQTT_HOST, MQTT_PORT)
     client.loop_start()
     _publish_discovery(client)
