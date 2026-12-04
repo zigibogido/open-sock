@@ -90,6 +90,93 @@ boot and serves the setup page over HTTPS on that cert.**
   button, covering both the "forgot HTTPS" and "iOS browser" cases with one
   code path.
 
+## Repo/container layout (sketch, reusing the existing Dockerfile/server.py/web UI)
+
+The existing root `Dockerfile` (`python:3.13-slim`, non-root `eufy` user,
+`COPY scripts/ /app/`, `/data` volume) and `scripts/server.py` (stdlib
+`ThreadingHTTPServer`, serves `scripts/web/index.html` + `/api/*`, already
+has telemetry/params/volume-read/brightness/movement/prompts/alarm/alerts
+endpoints backed by `eufy_client.py`, with a `history.py` SQLite sampler)
+are the base to extend, not replace. One container, one Python entrypoint
+that starts a few `ThreadingHTTPServer`s on different ports/threads --
+no supervisord needed, same pattern `server.py` already uses for its
+background history-sampler thread.
+
+```
+.
+├── Dockerfile                    # existing, unchanged pattern
+├── docker-compose.yml            # NEW: ports, /data volume, env (EUFY_API_TOKEN, MQTT_*)
+├── .dockerignore                 # existing
+├── docs/
+│   ├── findings.md
+│   ├── self-host-plan.md
+│   └── ...
+└── scripts/
+    ├── main.py                   # NEW: entrypoint: starts lan_server, cloud_server,
+    │                             #   setup_server (and ha/mqtt_bridge if configured)
+    │                             #   as threads; replaces `CMD ["python3","server.py"]`
+    ├── server.py                 # existing LAN API + settings/stats web UI -- add
+    │                             #   POST /api/settings/volume (wraps set_volume.py's
+    │                             #   cmd 1235) and surface the existing
+    │                             #   /api/settings/alerts (cmd 3519) in the frontend
+    ├── eufy_client.py            # existing LAN PPCS client -- unchanged
+    ├── history.py                # existing SQLite telemetry sampler -- unchanged
+    ├── set_volume.py             # existing standalone script -- logic moves into
+    │                             #   eufy_client.py so server.py can call it directly
+    ├── web/
+    │   └── index.html            # existing settings/stats UI -- add a volume slider
+    │                             #   and an alerts panel (hr/o2 thresholds), both
+    │                             #   already backed by server.py's API, just not
+    │                             #   exposed in the page yet
+    ├── crack_license.py          # existing -- used by cloud/registry.py below
+    ├── pure_aes.py                # existing
+    ├── cloud/                    # NEW: the fake-cloud HTTP endpoints, promoted from
+    │   │                         #   the dev-only scripts/fake_relay_server.py
+    │   ├── cloud_server.py       #   bind_hub / update_hub_info / cipher/generate /
+    │   │                         #   upload_hub_params / get_p2p_connectinfo /
+    │   │                         #   check_hub / unbind_hub_force, plain HTTP
+    │   └── registry.py           #   the {station_sn: {aes_key, p2p_did, p2p_license}}
+    │                             #   table discussed earlier -- one row written per
+    │                             #   base at pairing time, read by cloud_server.py
+    │                             #   on every subsequent get_p2p_connectinfo call
+    ├── setup/                    # NEW: the one-time BLE pairing web wizard
+    │   ├── setup_server.py       #   HTTPS server (self-signed cert from certs.py),
+    │   │                         #   serves setup/web/, handles the pairing POST that
+    │   │                         #   writes a new row into cloud/registry.py
+    │   ├── certs.py              #   generates + persists the self-signed cert/key
+    │   │                         #   under /data on first boot (see secure-context
+    │   │                         #   section above)
+    │   └── web/
+    │       └── index.html        #   pairing wizard: Web Bluetooth, feature-detects
+    │                             #   navigator.bluetooth and points unsupported
+    │                             #   browsers (iOS, plain HTTP) at the CLI fallback
+    ├── ble_pairing_client.py     # existing low-level BLE protocol -- shared by both
+    │                             #   setup_server.py (via a small bridge, see below)
+    │                             #   and the CLI fallback
+    ├── ble_pair_direct.py        # existing -- CLI fallback, documented, unchanged
+    └── ha/                       # NEW: Home Assistant integration
+        └── mqtt_bridge.py        #   publishes telemetry + alert events via MQTT
+                                   #   discovery topics; reads the same eufy_client.py
+                                   #   calls server.py already uses
+
+/data/                            # volume-mounted, gitignored, unchanged pattern
+├── eufy_history.sqlite3          # existing
+├── base_registry.sqlite3         # NEW: cloud/registry.py's per-base table
+└── setup_cert/                   # NEW: certs.py's persisted self-signed cert+key
+```
+
+**One real wrinkle to flag now rather than discover later**: Web Bluetooth
+runs in the *browser*, not in the container -- `setup_server.py` can serve
+the pairing page and receive the final result, but the actual BLE
+handshake (temp-key bootstrap, `sendAppKey`/`devkey` exchange, `sendWifiPwd`)
+has to be re-implemented in **JavaScript** for the browser to execute against
+`navigator.bluetooth`, mirroring `ble_pairing_client.py`'s already-proven
+Python logic (AES-CBC/PKCS5 framing, XOR session-key derivation) rather than
+calling that Python module directly. `ble_pairing_client.py` stays the
+source of truth for the protocol, but the setup wizard needs its own JS port
+of it, not a shared import, since nothing in a browser tab can invoke local
+Python.
+
 ## Network isolation (user's own deployment, documented for others too)
 
 Already covered in `docs/findings.md`'s recent entries: the base's own
