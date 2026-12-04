@@ -18,6 +18,8 @@
   ul#networks li { padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 0.3rem; cursor: pointer; }
   ul#networks li:hover { background: #f5f5f5; }
   .hint { font-size: 0.85rem; color: #777; margin-top: 0.25rem; }
+  #qr-video { width: 100%; border-radius: 4px; margin-top: 0.5rem; display: none; background: #000; }
+  #qr-cancel { display: none; }
 </style>
 </head>
 <body>
@@ -36,11 +38,16 @@
   <label for="serial">Base serial number</label>
   <input id="serial" required pattern=".{16}" maxlength="16" minlength="16"
          placeholder="16 characters, printed/QR on the base's underside">
-  <!-- TODO: add a camera-based QR scan button here (BarcodeDetector API
-       where supported, falling back to a small JS QR-decode lib
-       otherwise) -- manual entry only for this sketch. The serial must
-       be typed exactly: it's also the AES IV for the pairing handshake,
-       not just a label, so a typo breaks the crypto, not just lookup. -->
+  <!-- The serial must be exact: it's also the AES IV for the pairing
+       handshake, not just a lookup key, so a mis-scan breaks the crypto,
+       not just a label. Camera scan uses the standard BarcodeDetector API
+       (Chrome/Edge on Android and desktop); no bundled QR-decode library,
+       since that API covers the same browsers Web Bluetooth already
+       requires here. Falls back silently to manual entry where absent. -->
+  <button id="scan-qr-btn" type="button" class="secondary">Scan QR code</button>
+  <video id="qr-video" autoplay playsinline muted></video>
+  <button id="qr-cancel" type="button" class="secondary">Cancel scan</button>
+  <p id="qr-hint" class="hint" style="display:none">Point the camera at the QR code on the base's underside.</p>
   <button id="connect-btn">Connect</button>
 </div>
 
@@ -85,6 +92,82 @@ if (!window.isSecureContext || !navigator.bluetooth) {
   document.getElementById('unsupported').style.display = 'block';
   stepSerial.style.display = 'none';
 }
+
+// --- QR scan for the serial field ---------------------------------
+const qrVideo = document.getElementById('qr-video');
+const qrCancelBtn = document.getElementById('qr-cancel');
+const qrHint = document.getElementById('qr-hint');
+const scanQrBtn = document.getElementById('scan-qr-btn');
+let qrStream = null;
+let qrScanning = false;
+
+if (!('BarcodeDetector' in window)) {
+  // No camera-scan support here (e.g. iOS Safari) -- manual entry still
+  // works, so just hide the button rather than showing an error.
+  scanQrBtn.style.display = 'none';
+}
+
+function stopQrScan() {
+  qrScanning = false;
+  if (qrStream) {
+    for (const track of qrStream.getTracks()) track.stop();
+    qrStream = null;
+  }
+  qrVideo.style.display = 'none';
+  qrCancelBtn.style.display = 'none';
+  qrHint.style.display = 'none';
+}
+
+// The QR's exact payload format is unconfirmed (just the 16-char serial,
+// or the serial embedded in a longer string/URL) -- accept either by
+// pulling out the first 16-char alphanumeric run rather than requiring
+// an exact match.
+function extractSerial(text) {
+  const trimmed = text.trim();
+  if (/^[A-Za-z0-9]{16}$/.test(trimmed)) return trimmed.toUpperCase();
+  const match = trimmed.match(/[A-Za-z0-9]{16}/);
+  return match ? match[0].toUpperCase() : null;
+}
+
+scanQrBtn.addEventListener('click', async () => {
+  errorEl.textContent = '';
+  try {
+    qrStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  } catch (e) {
+    errorEl.textContent = `Camera access failed: ${e.message}`;
+    return;
+  }
+  qrVideo.srcObject = qrStream;
+  qrVideo.style.display = 'block';
+  qrCancelBtn.style.display = 'inline-block';
+  qrHint.style.display = 'block';
+  qrScanning = true;
+
+  const detector = new BarcodeDetector({ formats: ['qr_code'] });
+  (async function scanLoop() {
+    while (qrScanning) {
+      try {
+        const codes = await detector.detect(qrVideo);
+        if (codes.length) {
+          const serial = extractSerial(codes[0].rawValue);
+          if (serial) {
+            document.getElementById('serial').value = serial;
+            log(`QR scan found serial ${serial}`);
+            stopQrScan();
+            return;
+          }
+        }
+      } catch (e) {
+        errorEl.textContent = `QR scan error: ${e.message}`;
+        stopQrScan();
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+  })();
+});
+
+qrCancelBtn.addEventListener('click', stopQrScan);
 
 function log(msg) { logEl.textContent += msg + '\n'; }
 
