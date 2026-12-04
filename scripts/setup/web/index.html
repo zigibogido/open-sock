@@ -1,11 +1,122 @@
 <!doctype html>
 <html>
-<head><title>Eufy base pairing (sketch placeholder)</title></head>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Eufy base pairing</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input { width: 100%; padding: 0.5rem; font-size: 1rem; box-sizing: border-box; }
+  button { margin-top: 1.5rem; padding: 0.75rem 1.5rem; font-size: 1rem; }
+  #log { margin-top: 1.5rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; color: #555; }
+  #unsupported, #error { color: #b00020; margin-top: 1rem; }
+  #unsupported { display: none; }
+</style>
+</head>
 <body>
-<!-- SKETCH placeholder: real page needs a JS port of
-     ble_pairing_client.py's handshake using navigator.bluetooth.
-     See docs/self-host-plan.md for why this can't just import the
-     Python module. -->
-<h1>Pairing wizard not yet implemented</h1>
+<h1>Pair your Eufy base</h1>
+
+<div id="unsupported">
+  <strong>This browser/connection can't do Bluetooth setup.</strong>
+  Web Bluetooth needs HTTPS (you should have gotten a "not private" warning
+  when this page loaded -- that's expected, see the note below) and isn't
+  available at all on iOS Safari/Chrome/Firefox. Use an Android phone or a
+  desktop with Bluetooth and Chrome/Edge, or the CLI fallback:
+  <code>python3 scripts/ble_pair_direct.py</code>.
+</div>
+
+<form id="pair-form">
+  <label for="serial">Base serial number</label>
+  <input id="serial" required pattern=".{16}" maxlength="16" minlength="16"
+         placeholder="16 characters, printed/QR on the base's underside">
+  <!-- TODO: add a camera-based QR scan button here (BarcodeDetector API
+       where supported, falling back to a small JS QR-decode lib
+       otherwise) -- manual entry only for this sketch. The serial must
+       be typed exactly: it's also the AES IV for the pairing handshake,
+       not just a label, so a typo breaks the crypto, not just lookup. -->
+
+  <label for="ssid">Wi-Fi network name (SSID)</label>
+  <input id="ssid" required>
+
+  <label for="psk">Wi-Fi password</label>
+  <input id="psk" type="password" required>
+
+  <label for="name">Device name (optional)</label>
+  <input id="name" placeholder="Eufy base">
+
+  <button type="submit">Pair</button>
+</form>
+
+<div id="error"></div>
+<div id="log"></div>
+
+<script src="pairing.js"></script>
+<script>
+const logEl = document.getElementById('log');
+const errorEl = document.getElementById('error');
+
+if (!window.isSecureContext || !navigator.bluetooth) {
+  document.getElementById('unsupported').style.display = 'block';
+  document.getElementById('pair-form').style.display = 'none';
+}
+
+function randomAccountId() {
+  const bytes = crypto.getRandomValues(new Uint8Array(20));
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// as_domain auto-fills from the page's own origin -- the browser is
+// already talking to this container, so that's the natural value with
+// no user input needed. time_zone/country_code are best-effort browser
+// guesses; TODO (flagged, not solved here): Intl only gives an IANA zone
+// name ("Pacific/Auckland"), not the POSIX TZ string format the base
+// actually wants (see docs/findings.md's pairing.env TIME_ZONE examples)
+// -- needs a real IANA->POSIX lookup table, not implemented in this
+// sketch. For now this just passes the IANA name through; recheck
+// against a live device before relying on it.
+function guessTimeZone() {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+function guessCountryCode() {
+  const locale = navigator.language || 'en-US';
+  const parts = locale.split('-');
+  return (parts[1] || 'US').toUpperCase();
+}
+
+document.getElementById('pair-form').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  errorEl.textContent = '';
+  logEl.textContent = '';
+
+  const serial = document.getElementById('serial').value.trim();
+  const ssid = document.getElementById('ssid').value;
+  const psk = document.getElementById('psk').value;
+  const account = randomAccountId();
+
+  try {
+    const result = await EufyPairing.connectAndPair({
+      deviceSn: serial,
+      ssid, psk,
+      account,
+      countryCode: guessCountryCode(),
+      asDomain: window.location.origin,
+      timeZone: guessTimeZone(),
+      onStep: (msg) => { logEl.textContent += msg + '\n'; },
+    });
+
+    await fetch('/api/pair-complete', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ station_sn: result.stationSn, account: result.account,
+                              name: document.getElementById('name').value || 'Eufy base' }),
+    });
+    logEl.textContent += '\nPairing complete. LAN control should come up within ~70s.\n';
+  } catch (e) {
+    errorEl.textContent = `Pairing failed: ${e.message}`;
+    console.error(e);
+  }
+});
+</script>
 </body>
 </html>

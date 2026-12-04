@@ -1,0 +1,261 @@
+// JS port of scripts/ble_pairing_client.py + scripts/ble_adb_pair.py's
+// handshake sequence, for setup/web/index.html's pairing wizard.
+//
+// SAME STATUS CAVEATS AS THE PYTHON ORIGINAL (see ble_pairing_client.py's
+// docstring): the outer `ff 09 ...` transport framing and the XOR
+// checksum were reconstructed from capture structure, not decompiled
+// source, and confirmed only against logged captures / a Node-side
+// relay run over adb -- never yet run as the literal GATT client talking
+// to a real device from inside a browser tab. Treat a live-device run of
+// this file as the next real calibration step, same as the Python
+// version needed.
+//
+// Crypto: AES-CBC/PKCS7 (== PKCS5 for a 16-byte block) via the browser's
+// native SubtleCrypto, instead of hand-rolling AES -- no need to port
+// scripts/pure_aes.py line for line, SubtleCrypto's built-in CBC padding
+// is byte-identical to pkcs5_pad/_unpad for this block size.
+
+const WRITE_UUID = '8c858001-0302-41c5-b46e-cf057c562025';
+const NOTIFY_UUID = '8c858002-0302-41c5-b46e-cf057c562025';
+
+const OPID_SWITCH_TO_TEMP_KEY = 30; // device -> app, decrypted JSON has {opId:30}
+
+const FRAME_MAGIC = [0xff, 0x09];
+const FRAME_TAIL_MARKER = 0xc0;
+const DIR_BYTE = 0x01;
+const CHANNEL_APP_TO_DEVICE = 0x00;
+
+function xorChecksum(bytes) {
+  let x = 0;
+  for (const b of bytes) x ^= b;
+  return x;
+}
+
+function frameMessage(payload, msgId) {
+  const totalLen = 8 + payload.length + 1;
+  const header = new Uint8Array([
+    ...FRAME_MAGIC,
+    totalLen & 0xff, (totalLen >> 8) & 0xff, // u16 little-endian
+    DIR_BYTE, CHANNEL_APP_TO_DEVICE, msgId & 0xff, FRAME_TAIL_MARKER,
+  ]);
+  const headerAndPayload = new Uint8Array([...header, ...payload]);
+  const checksum = xorChecksum(headerAndPayload);
+  return new Uint8Array([...headerAndPayload, checksum]);
+}
+
+function unframeMessage(raw) {
+  if (raw.length < 9 || raw[0] !== FRAME_MAGIC[0] || raw[1] !== FRAME_MAGIC[1]) {
+    throw new Error(`not a recognized frame: ${hex(raw.slice(0, 8))}`);
+  }
+  const totalLen = raw[2] | (raw[3] << 8);
+  const channel = raw[5];
+  const msgId = raw[6];
+  if (raw[7] !== FRAME_TAIL_MARKER) throw new Error(`unexpected tail marker: 0x${raw[7].toString(16)}`);
+  if (totalLen !== raw.length) throw new Error(`frame claims total_len=${totalLen} but got ${raw.length} bytes`);
+  const body = raw.slice(8, -1);
+  const trailer = raw[raw.length - 1];
+  const expected = xorChecksum(raw.slice(0, -1));
+  if (trailer !== expected) throw new Error(`checksum mismatch: got 0x${trailer.toString(16)}, expected 0x${expected.toString(16)}`);
+  return { msgId, channel, body };
+}
+
+function hex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function utf8(str) {
+  return new TextEncoder().encode(str);
+}
+
+function zeroAlign16(bytes) {
+  const pad = (16 - (bytes.length % 16)) % 16;
+  if (pad === 0) return bytes;
+  return new Uint8Array([...bytes, ...new Uint8Array(pad)]);
+}
+
+async function sha256First16(bytes) {
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return new Uint8Array(digest).slice(0, 16);
+}
+
+async function importAesCbcKey(rawKey) {
+  return crypto.subtle.importKey('raw', rawKey, { name: 'AES-CBC' }, false, ['encrypt', 'decrypt']);
+}
+
+async function aesCbcEncrypt(plaintext, iv, rawKey) {
+  const key = await importAesCbcKey(rawKey);
+  const ct = await crypto.subtle.encrypt({ name: 'AES-CBC', iv }, key, plaintext);
+  return new Uint8Array(ct);
+}
+
+async function aesCbcDecrypt(ciphertext, iv, rawKey) {
+  const key = await importAesCbcKey(rawKey);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-CBC', iv }, key, ciphertext);
+  return new Uint8Array(pt);
+}
+
+class OldProductBleSession {
+  constructor(deviceSn) {
+    const ivBytes = utf8(deviceSn);
+    if (ivBytes.length !== 16) {
+      throw new Error(`device serial must be exactly 16 UTF-8 bytes for the IV, got ${ivBytes.length} for ${JSON.stringify(deviceSn)}`);
+    }
+    this.deviceSn = deviceSn;
+    this.iv = ivBytes;
+    this.aesKey = null; // set to tempKey, then the final derived key
+    this.appGenKey = null;
+    this._msgId = 0;
+    this._tempKeyReady = sha256First16(this.iv).then((k) => { this.tempKey = k; });
+  }
+
+  nextMsgId() {
+    this._msgId = (this._msgId + 1) & 0xff;
+    return this._msgId;
+  }
+
+  async encryptJson(obj) {
+    const raw = utf8(JSON.stringify(obj));
+    const aligned = zeroAlign16(raw);
+    return aesCbcEncrypt(aligned, this.iv, this.aesKey);
+  }
+
+  async decryptJson(ciphertext) {
+    const pt = await aesCbcDecrypt(ciphertext, this.iv, this.aesKey);
+    let end = pt.length;
+    while (end > 0 && pt[end - 1] === 0) end -= 1; // strip stray trailing zero padding
+    return JSON.parse(new TextDecoder().decode(pt.slice(0, end)));
+  }
+
+  genAppKey() {
+    this.appGenKey = crypto.getRandomValues(new Uint8Array(16));
+    return this.appGenKey;
+  }
+
+  async buildSendAppKeyFrame() {
+    await this._tempKeyReady;
+    if (!this.appGenKey) this.genAppKey();
+    this.aesKey = this.tempKey; // device told us (opId=30) to use the temp key
+    const payload = await this.encryptJson({ opId: 27, appKey: hex(this.appGenKey) });
+    return frameMessage(payload, this.nextMsgId());
+  }
+
+  async consumeDeviceKeyResponse(msg) {
+    let devKeyHex = msg.devkey || msg.devKey || '';
+    if (devKeyHex.length % 2 !== 0) devKeyHex = '0' + devKeyHex;
+    const devKey = devKeyHex ? Uint8Array.from(devKeyHex.match(/../g).map((b) => parseInt(b, 16))) : new Uint8Array();
+    if (devKey.length !== this.appGenKey.length) {
+      throw new Error(`devkey length ${devKey.length} != appGenAesKey length ${this.appGenKey.length}`);
+    }
+    this.aesKey = Uint8Array.from(this.appGenKey.map((b, i) => b ^ devKey[i]));
+    return this.aesKey;
+  }
+
+  async buildWifiFrame(ssid, psk, security = 'WPA2PSK/AES') {
+    const payload = await this.encryptJson({
+      bssid: '', enable: 1, password: psk, rssi: -38,
+      scanlist_num: -1, security, ssid,
+    });
+    return frameMessage(payload, this.nextMsgId());
+  }
+
+  async buildSerialFrame() {
+    const raw = zeroAlign16(utf8(this.deviceSn));
+    const ct = await aesCbcEncrypt(raw, this.iv, this.aesKey);
+    return frameMessage(ct, this.nextMsgId());
+  }
+
+  async buildAccountFrame(account, countryCode) {
+    const payload = await this.encryptJson({ account, sn: this.deviceSn, country_code: countryCode });
+    return frameMessage(payload, this.nextMsgId());
+  }
+
+  async buildDomainFrame(asDomain, timeZone) {
+    const payload = await this.encryptJson({ as_domain: asDomain, time_zone: timeZone });
+    return frameMessage(payload, this.nextMsgId());
+  }
+}
+
+// --- GATT transport ---
+
+class NotifyQueue {
+  constructor() {
+    this._items = [];
+    this._waiters = [];
+  }
+  push(item) {
+    const waiter = this._waiters.shift();
+    if (waiter) waiter(item);
+    else this._items.push(item);
+  }
+  async pop(timeoutMs) {
+    if (this._items.length) return this._items.shift();
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('notify timeout')), timeoutMs);
+      this._waiters.push((item) => { clearTimeout(timer); resolve(item); });
+    });
+  }
+}
+
+async function connectAndPair({ deviceSn, ssid, psk, account, countryCode, asDomain, timeZone, onStep }) {
+  onStep('Requesting device (filter: name starts with "eufy_")...');
+  const device = await navigator.bluetooth.requestDevice({
+    filters: [{ namePrefix: 'eufy_' }],
+    optionalServices: ['8c858000-0302-41c5-b46e-cf057c562025'],
+  });
+
+  onStep('Connecting GATT...');
+  const server = await device.gatt.connect();
+  const service = await server.getPrimaryService('8c858000-0302-41c5-b46e-cf057c562025');
+  const writeChar = await service.getCharacteristic(WRITE_UUID);
+  const notifyChar = await service.getCharacteristic(NOTIFY_UUID);
+
+  const queue = new NotifyQueue();
+  notifyChar.addEventListener('characteristicvaluechanged', (ev) => {
+    queue.push(new Uint8Array(ev.target.value.buffer));
+  });
+  await notifyChar.startNotifications();
+
+  const session = new OldProductBleSession(deviceSn);
+  const write = (frame) => writeChar.writeValueWithoutResponse(frame);
+
+  onStep('Waiting for switch-to-temp-key prompt (opId=30)...');
+  await session._tempKeyReady;
+  session.aesKey = session.tempKey;
+  let raw = await queue.pop(15000);
+  let { body } = unframeMessage(raw);
+  let msg = await session.decryptJson(body);
+  if (msg.opId !== OPID_SWITCH_TO_TEMP_KEY) {
+    console.warn('expected opId=30, got', msg);
+  }
+
+  onStep('Sending app key (opId=27)...');
+  await write(await session.buildSendAppKeyFrame());
+
+  onStep('Waiting for device key response (opId=28)...');
+  raw = await queue.pop(15000);
+  ({ body } = unframeMessage(raw));
+  session.aesKey = session.tempKey; // still temp key for this one message
+  msg = await session.decryptJson(body);
+  await session.consumeDeviceKeyResponse(msg);
+  onStep('Session key derived.');
+
+  onStep(`Sending Wi-Fi credentials for "${ssid}"...`);
+  await write(await session.buildWifiFrame(ssid, psk));
+  await new Promise((r) => setTimeout(r, 8000)); // mirrors ble_adb_pair.py's settle delay
+
+  onStep('Sending serial confirmation...');
+  await write(await session.buildSerialFrame());
+
+  onStep('Sending account binding...');
+  await write(await session.buildAccountFrame(account, countryCode));
+
+  onStep('Sending domain + time zone...');
+  await write(await session.buildDomainFrame(asDomain, timeZone));
+
+  onStep('Done -- disconnecting.');
+  server.disconnect();
+
+  return { stationSn: deviceSn, account };
+}
+
+window.EufyPairing = { connectAndPair };
