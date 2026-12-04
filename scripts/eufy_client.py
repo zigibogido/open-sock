@@ -18,13 +18,6 @@ import pure_aes
 import os as _os
 
 
-def _env(name):
-    value = _os.environ.get(name)
-    if not value:
-        raise SystemExit(f"{name} is not set. Copy .env.example to .env, fill it in and export it.")
-    return value
-
-
 # Deliberately NOT a hard crash at import time (previously `raise SystemExit`
 # here): eufy_client is imported by main.py's lan-api component, which
 # starts unconditionally alongside the setup wizard and fake cloud. A fresh,
@@ -34,21 +27,47 @@ def _env(name):
 # impossible. Unset credentials now just mean the LAN-API calls that need
 # them fail individually (see _require_credentials below), while
 # setup/cloud/history keep working.
-_raw_key = _os.environ.get("EUFY_AES_KEY") or ''
-KEY = _raw_key.encode()
+_ENV_KEY = _os.environ.get("EUFY_AES_KEY") or ''
+_ENV_ACCOUNT = _os.environ.get("EUFY_ACCOUNT_ID") or ''
 BROADCAST_PORT = 32108
 BASE_IP = _os.environ.get('EUFY_BASE_IP', '10.10.10.10')
-ACCOUNT_ID = _os.environ.get("EUFY_ACCOUNT_ID")
+# Written by setup/setup_server.py's _handle_pair_complete once a pairing
+# finishes -- see registry.py's derive_aes_key(). Shared with it via this
+# same path so a container restart isn't needed to pick up a fresh pairing.
+CREDENTIALS_PATH = _os.environ.get('EUFY_CREDENTIALS_PATH', '/data/active_base.json')
+
+
+def _persisted_credentials() -> tuple[str, str]:
+    """Read fresh every call rather than cached at import, so a pairing
+    that completes while this process is already running (the normal
+    case -- main.py runs lan-api and setup-wizard in the same process)
+    takes effect immediately, no restart needed."""
+    try:
+        with open(CREDENTIALS_PATH) as f:
+            data = json.load(f)
+        return data.get('aes_key') or '', data.get('account_id') or ''
+    except (FileNotFoundError, ValueError, OSError):
+        return '', ''
+
+
+def _current_credentials() -> tuple[str, str]:
+    """EUFY_AES_KEY/EUFY_ACCOUNT_ID env vars win if both set -- for manual
+    extraction (README/findings.md) or pinning a specific base -- otherwise
+    whatever the pairing wizard last persisted."""
+    if _ENV_KEY and _ENV_ACCOUNT:
+        return _ENV_KEY, _ENV_ACCOUNT
+    key, account = _persisted_credentials()
+    return _ENV_KEY or key, _ENV_ACCOUNT or account
 
 
 def _require_credentials():
-    if not _raw_key or not ACCOUNT_ID:
+    key, account = _current_credentials()
+    if not key or not account:
         raise EufyBaseError(
-            'EUFY_AES_KEY/EUFY_ACCOUNT_ID not set -- pair this base first '
-            '(the setup wizard, or the manual extraction in README/findings.md), '
-            'then set them and restart.')
-    if len(KEY) != 16:
-        raise EufyBaseError('EUFY_AES_KEY must be exactly 16 characters')
+            'no AES key/account configured -- pair a base first (the setup '
+            'wizard, or manual extraction in README/findings.md).')
+    if len(key) != 16:
+        raise EufyBaseError(f'AES key must be exactly 16 characters, got {len(key)}')
 
 # 12-byte "subtype" placed right after the XZYH tag -- specific to each cmd,
 # extracted from real captured packets. See docs/protocol-findings.md's
@@ -72,11 +91,13 @@ class EufyBaseError(Exception):
 def aes_ecb_decrypt(ct: bytes) -> bytes:
     if not ct:
         return b''
-    return pure_aes.aes128_ecb_decrypt(ct, KEY)
+    key, _ = _current_credentials()
+    return pure_aes.aes128_ecb_decrypt(ct, key.encode())
 
 
 def aes_ecb_encrypt(pt: bytes) -> bytes:
-    return pure_aes.aes128_ecb_encrypt(pt, KEY)
+    key, _ = _current_credentials()
+    return pure_aes.aes128_ecb_encrypt(pt, key.encode())
 
 
 def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
@@ -88,8 +109,9 @@ def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
         raise EufyBaseError(
             f'cmd {cmd} has no known subtype -- would be a guess, refusing to send'
         )
+    _, account_id = _current_credentials()
     ordered = {
-        'account_id': cmd_obj.get('account_id', ACCOUNT_ID),
+        'account_id': cmd_obj.get('account_id', account_id),
         'cmd': cmd,
         'mChannel': cmd_obj.get('mChannel', 0),
         'mValue3': cmd_obj.get('mValue3', 0),

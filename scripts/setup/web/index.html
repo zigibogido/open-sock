@@ -258,12 +258,18 @@ document.getElementById('pair-btn').addEventListener('click', async () => {
       onStep: log,
     });
 
-    await fetch('/api/pair-complete', {
+    const completeResp = await fetch('/api/pair-complete', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ station_sn: result.stationSn, account: result.account,
                               name: document.getElementById('name').value || 'Eufy base' }),
     });
+    const completeData = await completeResp.json();
+    if (!completeData.ok) throw new Error(completeData.error || 'pair-complete failed');
+    log(`\nCredentials derived and saved -- the dashboard should pick them up automatically, no restart needed.`);
+    log(`  station_sn: ${completeData.station_sn}`);
+    log(`  account_id: ${completeData.account_id}`);
+    log(`  aes_key:    ${completeData.aes_key}`);
     log('\nPairing complete. LAN control should come up within ~70s.');
   } catch (e) {
     errorEl.textContent = `Pairing failed: ${e.message}`;

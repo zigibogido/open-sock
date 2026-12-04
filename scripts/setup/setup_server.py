@@ -7,9 +7,10 @@ its result once pairing succeeds.
 Deliberately NOT the thing that talks BLE itself -- that happens in the
 browser tab via navigator.bluetooth (see docs/self-host-plan.md's note on
 why ble_pairing_client.py can't be called directly from a page). This
-server's only jobs: serve the page over a secure context, and record the
-station_sn this base reported so cloud/registry.py can mint its identity
-on the base's first real get_p2p_connectinfo call.
+server's only jobs: serve the page over a secure context, and -- once the
+wizard reports success -- mint/reuse this base's fake-cloud identity via
+cloud/registry.py and persist the derived LAN AES key + account id so
+eufy_client.py has working credentials without a manual extraction step.
 """
 import json
 import os
@@ -18,9 +19,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qs
 
+from cloud import registry
 from setup import certs, tz_posix
 
 WEB_DIR = Path(__file__).parent / 'web'
+CREDENTIALS_PATH = os.environ.get('EUFY_CREDENTIALS_PATH', '/data/active_base.json')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -102,12 +105,23 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get('Content-Length', 0))
         body = json.loads(self.rfile.read(length) or b'{}')
         station_sn = body.get('station_sn')
-        if not station_sn:
-            return self._send_json(400, {'ok': False, 'error': 'missing station_sn'})
-        # TODO: nothing else needed here yet -- cloud_server.py mints the
-        # base's identity lazily on its first get_p2p_connectinfo call, so
-        # this is mostly a confirmation echo for the wizard UI right now.
-        return self._send_json(200, {'ok': True})
+        account = body.get('account')
+        if not station_sn or not account:
+            return self._send_json(400, {'ok': False, 'error': 'missing station_sn/account'})
+
+        # Mint now rather than waiting for the base's own first
+        # get_p2p_connectinfo call (~60-70s away) -- lets eufy_client.py
+        # pick up working credentials as soon as this request returns,
+        # instead of racing the base's own HTTP call to the fake cloud.
+        # get() first so a re-pairing of an already-known station_sn keeps
+        # its existing p2p_did/AES key rather than rotating it needlessly.
+        entry = registry.get(station_sn) or registry.mint(station_sn)
+        aes_key = registry.derive_aes_key(station_sn, entry['p2p_did'])
+
+        credentials = {'station_sn': station_sn, 'account_id': account, 'aes_key': aes_key}
+        Path(CREDENTIALS_PATH).write_text(json.dumps(credentials))
+
+        return self._send_json(200, {'ok': True, **credentials})
 
 
 def build_https_server(host: str, port: int) -> ThreadingHTTPServer:

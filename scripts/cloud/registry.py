@@ -45,6 +45,17 @@ def get(station_sn: str) -> dict | None:
     return dict(zip(keys, row))
 
 
+def derive_aes_key(station_sn: str, p2p_did: str) -> str:
+    """The base computes its own LAN AES key from station_sn + p2p_did --
+    format `<last 7 chars of station_sn>-<p2p_did's 6-digit middle>-<first
+    char of p2p_did's 5-char tail>` (see docs/findings.md, "AES key fully
+    derived"). Confirmed against real captured station_sn/p2p_did/key
+    triples; this is the same formula, just computed server-side instead
+    of read off the device over adb logcat."""
+    _, middle, tail = p2p_did.split('-')
+    return f'{station_sn[-7:]}-{middle}-{tail[0]}'
+
+
 def mint(station_sn: str) -> dict:
     """Self-mint a fresh p2p_did + correctly-computed license for a
     station_sn we've never seen before, and persist it so it's stable."""
