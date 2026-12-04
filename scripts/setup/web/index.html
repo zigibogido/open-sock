@@ -144,6 +144,13 @@ scanQrBtn.addEventListener('click', async () => {
   qrVideo.style.display = 'block';
   qrCancelBtn.style.display = 'inline-block';
   qrHint.style.display = 'block';
+
+  // BarcodeDetector.detect() throws "invalid argument or state" if called
+  // before the video element actually has a decoded frame (videoWidth/
+  // Height still 0 right after setting srcObject) -- wait for a real frame.
+  if (qrVideo.readyState < 2) {
+    await new Promise((resolve) => { qrVideo.onloadeddata = resolve; });
+  }
   qrScanning = true;
 
   const detector = new BarcodeDetector({ formats: ['qr_code'] });
