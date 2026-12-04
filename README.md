@@ -332,6 +332,7 @@ Copy `.env.example` to `.env` and fill it in, or build the image yourself with `
 | `EUFY_ENABLE_SETUP` | `1` | run the one-time BLE pairing wizard (HTTPS) |
 | `EUFY_SETUP_PORT` | `8443` | port for the pairing wizard |
 | `EUFY_MQTT_HOST` | unset | if set, publishes telemetry to Home Assistant via MQTT discovery |
+| `EUFY_CLOUD_DOMAIN` | unset | overrides the pairing wizard's auto-derived `as_domain` (`http://<wizard's own host>:<EUFY_CLOUD_PORT>`); set this if `cloud_server.py` is bound to a different address than the wizard itself (e.g. a multi-homed host where the wizard is reached on your LAN but the cloud listener is deliberately restricted to the base's own isolated network) |
 
 Without `EUFY_AES_KEY`/`EUFY_ACCOUNT_ID` set, the container still starts fine -- the dashboard, fake-cloud and pairing wizard all come up -- but LAN API calls return a clear error until a base has actually been paired (via the wizard, or manual extraction).
 
@@ -351,6 +352,7 @@ If you want the base fully dark — no contact with Eufy's infrastructure at all
 
 - Default-deny everything leaving that network, with narrow exceptions only for DHCP, DNS, NTP, and the base's own protocol ports — answered *locally* (a wildcard DNS resolver, a local NTP responder, this container) rather than let through to the real internet.
 - Add `EUFY_CLOUD_PORT` (default `8080`) to that same exception list, same as the UDP reply port above — a paired base's `as_domain` calls land there, and if it's not excepted, pairing will *look* like it succeeded (the BLE writes ack regardless) while LAN control silently never comes up.
+- If you bind `cloud_server.py` to the isolated network's own address rather than `0.0.0.0` (tighter, since otherwise it's also reachable from your main LAN on that port), set `EUFY_CLOUD_DOMAIN` explicitly to match (e.g. `http://10.10.10.1:8080`) — the wizard can't correctly guess an `as_domain` that differs from whatever address it itself was loaded on.
 - The dashboard (`EUFY_PORT`) and pairing wizard (`EUFY_SETUP_PORT`) only need to be reachable from your normal LAN, not from the isolated network itself.
 
 This is considerably more moving parts than most people need — reach for it only if "the base makes a few outbound IP connections to Eufy" is unacceptable for your situation, not as a default.

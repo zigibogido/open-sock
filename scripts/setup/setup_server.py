@@ -77,8 +77,21 @@ class Handler(BaseHTTPRequestHandler):
         # docs/findings.md's "Open question 3 RESULT" (2026-12-01). It must
         # be cloud_server.py's port (EUFY_CLOUD_PORT, default 8080), NOT
         # this HTTPS setup server's own port -- those are two different
-        # components in main.py. Host comes from the request itself so
-        # this works whether the wizard was reached by IP or hostname.
+        # components in main.py.
+        #
+        # EUFY_CLOUD_DOMAIN overrides the derived value entirely -- needed
+        # whenever the cloud listener is bound to a *different* address
+        # than the one the wizard page itself was loaded from (e.g. a
+        # multi-homed host where the wizard is reached on the main LAN but
+        # cloud_server.py is deliberately bound only to the base's own
+        # isolated-network interface, so deriving from this request's own
+        # Host header would point at an address nothing is listening on).
+        # Without it, host comes from the request itself, which is correct
+        # whenever setup and cloud share the same bind scope (the common
+        # single-NIC case).
+        override = os.environ.get('EUFY_CLOUD_DOMAIN')
+        if override:
+            return self._send_json(200, {'ok': True, 'as_domain': override})
         host = (self.headers.get('Host') or 'localhost').split(':')[0]
         cloud_port = os.environ.get('EUFY_CLOUD_PORT', '8080')
         return self._send_json(200, {'ok': True, 'as_domain': f'http://{host}:{cloud_port}'})
