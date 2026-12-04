@@ -196,7 +196,11 @@ class NotifyQueue {
   }
 }
 
-async function connectAndPair({ deviceSn, ssid, psk, account, countryCode, asDomain, timeZone, onStep }) {
+// Phase 1: scan + GATT connect + the key-exchange handshake. Returns a
+// handle the UI holds onto between "connect" and whatever the person does
+// next (scan Wi-Fi, or type an SSID manually) -- the BLE link and session
+// key stay live across that gap, nothing about the handshake needs redoing.
+async function connect({ deviceSn, onStep }) {
   onStep('Requesting device (filter: name starts with "eufy_")...');
   const device = await navigator.bluetooth.requestDevice({
     filters: [{ namePrefix: 'eufy_' }],
@@ -239,6 +243,53 @@ async function connectAndPair({ deviceSn, ssid, psk, account, countryCode, asDom
   await session.consumeDeviceKeyResponse(msg);
   onStep('Session key derived.');
 
+  return { device, server, session, write, queue };
+}
+
+// Phase 2 (optional): ask the device's own radio what it can see. The base
+// is MT7628NN hardware, 2.4GHz-only (docs/findings.md) -- it physically
+// cannot scan or report a 5GHz AP, so unlike manual SSID entry (where a
+// dual-band router broadcasting one SSID on both bands can silently steer
+// someone onto 5GHz and then fail to connect), every result here is
+// guaranteed compatible. No channel/frequency field exists in the
+// decrypted schema to filter on -- the hardware constraint does that job
+// instead, so there's nothing to filter.
+//
+// Protocol: the trigger (transport msg_id=0) is a bare string
+// "<serial>,<country_code>", NOT JSON -- confirmed from a real capture
+// (docs/findings.md, msg_id=0 entry). Each notify after that decrypts to
+// one scan-result object {ssid, bssid, security, rssi} -- one entry per
+// chunk, not one big fragmented array (also confirmed from a real
+// capture) -- until a final {scanlist_num: N} marks the end of the burst.
+async function scanWifi(handle, countryCode, { timeoutMs = 15000 } = {}) {
+  const { session, write, queue } = handle;
+  const trigger = utf8(`${session.deviceSn},${countryCode}`);
+  const aligned = zeroAlign16(trigger);
+  const ct = await aesCbcEncrypt(aligned, session.iv, session.aesKey);
+  await write(frameMessage(ct, session.nextMsgId()));
+
+  const results = [];
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    let raw;
+    try {
+      raw = await queue.pop(deadline - Date.now());
+    } catch {
+      break; // timed out waiting for the next chunk -- return what we have
+    }
+    const { body } = unframeMessage(raw);
+    const msg = await session.decryptJson(body);
+    if ('scanlist_num' in msg) break; // end-of-burst marker
+    if (msg.ssid) results.push(msg);
+  }
+  return results;
+}
+
+// Phase 3: everything after the person has picked (or typed) an SSID and
+// entered its password.
+async function finishPairing(handle, { ssid, psk, account, countryCode, asDomain, timeZone, onStep }) {
+  const { session, write, server, device } = handle;
+
   onStep(`Sending Wi-Fi credentials for "${ssid}"...`);
   await write(await session.buildWifiFrame(ssid, psk));
   await new Promise((r) => setTimeout(r, 8000)); // mirrors ble_adb_pair.py's settle delay
@@ -253,9 +304,9 @@ async function connectAndPair({ deviceSn, ssid, psk, account, countryCode, asDom
   await write(await session.buildDomainFrame(asDomain, timeZone));
 
   onStep('Done -- disconnecting.');
-  server.disconnect();
+  (server || device.gatt).disconnect();
 
-  return { stationSn: deviceSn, account };
+  return { stationSn: session.deviceSn, account };
 }
 
-window.EufyPairing = { connectAndPair };
+window.EufyPairing = { connect, scanWifi, finishPairing };

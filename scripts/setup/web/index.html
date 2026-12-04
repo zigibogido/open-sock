@@ -8,10 +8,16 @@
   body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 0 1rem; }
   label { display: block; margin-top: 1rem; font-weight: 600; }
   input { width: 100%; padding: 0.5rem; font-size: 1rem; box-sizing: border-box; }
-  button { margin-top: 1.5rem; padding: 0.75rem 1.5rem; font-size: 1rem; }
+  button { margin-top: 1rem; padding: 0.75rem 1.5rem; font-size: 1rem; }
+  button.secondary { background: none; border: 1px solid #888; }
   #log { margin-top: 1.5rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; color: #555; }
   #unsupported, #error { color: #b00020; margin-top: 1rem; }
   #unsupported { display: none; }
+  #step-wifi, #step-finish { display: none; }
+  ul#networks { list-style: none; padding: 0; margin-top: 0.5rem; }
+  ul#networks li { padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 0.3rem; cursor: pointer; }
+  ul#networks li:hover { background: #f5f5f5; }
+  .hint { font-size: 0.85rem; color: #777; margin-top: 0.25rem; }
 </style>
 </head>
 <body>
@@ -26,7 +32,7 @@
   <code>python3 scripts/ble_pair_direct.py</code>.
 </div>
 
-<form id="pair-form">
+<div id="step-serial">
   <label for="serial">Base serial number</label>
   <input id="serial" required pattern=".{16}" maxlength="16" minlength="16"
          placeholder="16 characters, printed/QR on the base's underside">
@@ -35,9 +41,23 @@
        otherwise) -- manual entry only for this sketch. The serial must
        be typed exactly: it's also the AES IV for the pairing handshake,
        not just a label, so a typo breaks the crypto, not just lookup. -->
+  <button id="connect-btn">Connect</button>
+</div>
+
+<div id="step-wifi">
+  <p>Scan for the base's own view of nearby networks, or type one in
+  manually.</p>
+  <button id="scan-btn">Scan for Wi-Fi networks</button>
+  <p class="hint">The base's radio is 2.4GHz-only -- it can't see or
+  report a 5GHz network at all, so anything listed here is guaranteed
+  compatible. If your router broadcasts the same name on both bands,
+  scanning avoids accidentally picking the 5GHz one.</p>
+  <ul id="networks"></ul>
 
   <label for="ssid">Wi-Fi network name (SSID)</label>
   <input id="ssid" required>
+  <p class="hint">Typing this manually doesn't check the band -- if this
+  SSID exists on both 2.4GHz and 5GHz, scanning above is safer.</p>
 
   <label for="psk">Wi-Fi password</label>
   <input id="psk" type="password" required>
@@ -45,8 +65,8 @@
   <label for="name">Device name (optional)</label>
   <input id="name" placeholder="Eufy base">
 
-  <button type="submit">Pair</button>
-</form>
+  <button id="pair-btn">Pair</button>
+</div>
 
 <div id="error"></div>
 <div id="log"></div>
@@ -55,54 +75,98 @@
 <script>
 const logEl = document.getElementById('log');
 const errorEl = document.getElementById('error');
+const stepSerial = document.getElementById('step-serial');
+const stepWifi = document.getElementById('step-wifi');
+const networksEl = document.getElementById('networks');
+
+let handle = null; // set once connect() succeeds
 
 if (!window.isSecureContext || !navigator.bluetooth) {
   document.getElementById('unsupported').style.display = 'block';
-  document.getElementById('pair-form').style.display = 'none';
+  stepSerial.style.display = 'none';
 }
+
+function log(msg) { logEl.textContent += msg + '\n'; }
 
 function randomAccountId() {
   const bytes = crypto.getRandomValues(new Uint8Array(20));
   return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-// as_domain auto-fills from the page's own origin -- the browser is
-// already talking to this container, so that's the natural value with
-// no user input needed. time_zone/country_code are best-effort browser
-// guesses; TODO (flagged, not solved here): Intl only gives an IANA zone
-// name ("Pacific/Auckland"), not the POSIX TZ string format the base
-// actually wants (see docs/findings.md's pairing.env TIME_ZONE examples)
-// -- needs a real IANA->POSIX lookup table, not implemented in this
-// sketch. For now this just passes the IANA name through; recheck
-// against a live device before relying on it.
-function guessTimeZone() {
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
 function guessCountryCode() {
   const locale = navigator.language || 'en-US';
   const parts = locale.split('-');
   return (parts[1] || 'US').toUpperCase();
 }
 
-document.getElementById('pair-form').addEventListener('submit', async (ev) => {
-  ev.preventDefault();
-  errorEl.textContent = '';
-  logEl.textContent = '';
+// Server-side lookup (scripts/setup/tz_posix.py): the browser only gives
+// an IANA zone name, not the POSIX TZ rule string the base wants, and
+// there's no reliable way to convert one to the other client-side.
+// Falls back to the raw IANA name (almost certainly wrong, but visibly
+// so in the log) if the lookup fails rather than silently sending junk.
+async function lookupTimeZone() {
+  const iana = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  try {
+    const resp = await fetch(`/api/timezone?iana=${encodeURIComponent(iana)}`);
+    const data = await resp.json();
+    if (!data.ok) throw new Error(data.error);
+    log(`Time zone: ${iana} -> ${data.field} (note: the "|${data.field.split('|')[1]}" suffix's meaning/necessity is unconfirmed -- see tz_posix.py)`);
+    return data.field;
+  } catch (e) {
+    log(`Time zone lookup failed (${e.message}), falling back to raw IANA name "${iana}" -- likely wrong, recheck live`);
+    return iana;
+  }
+}
 
+document.getElementById('connect-btn').addEventListener('click', async () => {
+  errorEl.textContent = '';
   const serial = document.getElementById('serial').value.trim();
+  try {
+    handle = await EufyPairing.connect({ deviceSn: serial, onStep: log });
+    stepSerial.style.display = 'none';
+    stepWifi.style.display = 'block';
+  } catch (e) {
+    errorEl.textContent = `Connect failed: ${e.message}`;
+    console.error(e);
+  }
+});
+
+document.getElementById('scan-btn').addEventListener('click', async () => {
+  errorEl.textContent = '';
+  networksEl.innerHTML = '<li>Scanning...</li>';
+  try {
+    const results = await EufyPairing.scanWifi(handle, guessCountryCode());
+    networksEl.innerHTML = '';
+    if (!results.length) {
+      networksEl.innerHTML = '<li>No networks found -- try again or enter one manually below.</li>';
+      return;
+    }
+    for (const net of results) {
+      const li = document.createElement('li');
+      li.textContent = `${net.ssid} (${net.security}, signal ${net.rssi})`;
+      li.addEventListener('click', () => { document.getElementById('ssid').value = net.ssid; });
+      networksEl.appendChild(li);
+    }
+  } catch (e) {
+    errorEl.textContent = `Scan failed: ${e.message}`;
+    console.error(e);
+  }
+});
+
+document.getElementById('pair-btn').addEventListener('click', async () => {
+  errorEl.textContent = '';
   const ssid = document.getElementById('ssid').value;
   const psk = document.getElementById('psk').value;
   const account = randomAccountId();
 
   try {
-    const result = await EufyPairing.connectAndPair({
-      deviceSn: serial,
-      ssid, psk,
-      account,
+    const timeZone = await lookupTimeZone();
+    const result = await EufyPairing.finishPairing(handle, {
+      ssid, psk, account,
       countryCode: guessCountryCode(),
       asDomain: window.location.origin,
-      timeZone: guessTimeZone(),
-      onStep: (msg) => { logEl.textContent += msg + '\n'; },
+      timeZone,
+      onStep: log,
     });
 
     await fetch('/api/pair-complete', {
@@ -111,7 +175,7 @@ document.getElementById('pair-form').addEventListener('submit', async (ev) => {
       body: JSON.stringify({ station_sn: result.stationSn, account: result.account,
                               name: document.getElementById('name').value || 'Eufy base' }),
     });
-    logEl.textContent += '\nPairing complete. LAN control should come up within ~70s.\n';
+    log('\nPairing complete. LAN control should come up within ~70s.');
   } catch (e) {
     errorEl.textContent = `Pairing failed: ${e.message}`;
     console.error(e);

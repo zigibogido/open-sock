@@ -15,8 +15,9 @@ import json
 import ssl
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlsplit, parse_qs
 
-from setup import certs
+from setup import certs, tz_posix
 
 WEB_DIR = Path(__file__).parent / 'web'
 
@@ -33,6 +34,8 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_GET(self):
+        if self.path.startswith('/api/timezone'):
+            return self._handle_timezone()
         rel = self.path.lstrip('/') or 'index.html'
         target = (WEB_DIR / rel).resolve()
         if WEB_DIR.resolve() not in target.parents and target != WEB_DIR.resolve():
@@ -45,6 +48,25 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
+
+    def _handle_timezone(self):
+        qs = parse_qs(urlsplit(self.path).query)
+        iana = (qs.get('iana') or [''])[0]
+        if not iana:
+            return self._send_json(400, {'ok': False, 'error': 'missing ?iana='})
+        try:
+            posix = tz_posix.posix_tz_string(iana)
+        except (ValueError, FileNotFoundError) as e:
+            return self._send_json(404, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {
+            'ok': True,
+            'posix': posix,
+            # see tz_posix.py's UNVERIFIED_DEFAULT_SUFFIX docstring note --
+            # included separately so the page can show it's a guess, not
+            # bundled silently into `posix`.
+            'field': tz_posix.eufy_time_zone_field(iana),
+            'suffix_confirmed': False,
+        })
 
     def do_POST(self):
         if self.path != '/api/pair-complete':

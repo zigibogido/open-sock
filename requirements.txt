@@ -1,0 +1,5 @@
+# Real deps for the self-host stack (scripts/main.py and friends).
+# python:3.13-slim has no system tzdata and no crypto/mqtt libs.
+cryptography   # setup/certs.py's self-signed cert generation
+paho-mqtt      # ha/mqtt_bridge.py
+tzdata         # setup/tz_posix.py's fallback when /usr/share/zoneinfo is absent
