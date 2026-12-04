@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""SKETCH -- fake-cloud HTTP endpoints for scripts/main.py's self-host
+stack. Not wired up yet; mirrors server.py's existing BaseHTTPRequestHandler
+style for consistency rather than pulling in a framework.
+
+Promotes the ad-hoc behaviour already proven live (see docs/findings.md,
+2026-12-01/02 entries) into something `main.py` can run permanently:
+- every endpoint except get_p2p_connectinfo only ever needs a generic
+  {"code":0,"msg":"Succeed!","data":{}} -- proven sufficient to let a real
+  base complete binding and LAN control.
+- get_p2p_connectinfo is the one endpoint the base actually needs real,
+  per-station data from -- it's what the device's own AES key and PPCS
+  identity end up derived from (see the AES-key-derivation finding), so
+  this is where cloud/registry.py's mint-or-reuse logic lives.
+"""
+import json
+import sys
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import crack_license
+from cloud import registry
+
+GENERIC_OK = {'code': 0, 'msg': 'Succeed!', 'data': {}}
+
+# Endpoints that need nothing but the generic ack -- confirmed live, every
+# base call in this set was answered with a bare success body and LAN still
+# came up once get_p2p_connectinfo carried real data.
+STUB_PATHS = {
+    '/v2/hub/bind_hub',
+    '/v2/hub/unbind_hub_force',
+    '/v2/hub/update_hub_info',
+    '/v2/hub/cipher/generate',
+    '/v2/hub/upload_hub_params',
+    '/v2/hub/check_hub',
+}
+
+
+def handle_get_p2p_connectinfo(body: dict) -> dict:
+    station_sn = body.get('station_sn')
+    if not station_sn:
+        return {'code': 1, 'msg': 'missing station_sn'}
+    entry = registry.get(station_sn)
+    if entry is None:
+        entry = registry.mint(station_sn)  # self-minted DID + computed license
+    return {
+        'code': 0,
+        'msg': 'Succeed.',
+        'data': {
+            'did_id': entry['did_id'],
+            'station_sn': station_sn,
+            'p2p_did': entry['p2p_did'],
+            'push_did': entry['p2p_did'],
+            'p2p_license': entry['p2p_license'],
+            'push_license': '',
+            'ndt_did': entry['p2p_did'],
+            'ndt_license': '',
+            'wakeup_flag': 0,
+            'server_id': 1,
+            'create_time': int(time.time()),
+            'update_time': int(time.time()),
+            'status': 1,
+            # dummy connection strings: confirmed NOT validated locally by
+            # hub_daemon.elf (variant-2 result) -- real-looking shape only
+            # matters if some other consumer ever parses these fields.
+            'p2p_conn': entry['p2p_conn'],
+            'app_conn': entry['app_conn'],
+            'wipn_enc_dec_key': '',
+            'wipn_ndt_aes128key': '',
+            'query_server_did': '',
+            'prefix': entry['p2p_did'].split('-')[0],
+            'wakeup_key': entry['wakeup_key'],
+            'query_servers': [],
+            'country': 'US',
+        },
+    }
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'eufy-fakecloud/1'
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write(f'[{time.strftime("%H:%M:%S")}] {fmt % args}\n')
+
+    def _send_json(self, status: int, obj: dict):
+        body = json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', 'application/json;charset=utf-8')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        length = int(self.headers.get('Content-Length', 0))
+        raw = self.rfile.read(length) if length else b'{}'
+        try:
+            body = json.loads(raw) if raw else {}
+        except Exception:
+            return self._send_json(400, {'code': 1, 'msg': 'invalid JSON'})
+
+        if self.path in STUB_PATHS:
+            return self._send_json(200, GENERIC_OK)
+        if self.path == '/v2/hub/get_p2p_connectinfo':
+            return self._send_json(200, handle_get_p2p_connectinfo(body))
+        return self._send_json(404, {'code': 404, 'msg': 'unknown endpoint'})
+
+
+def serve(host: str = '0.0.0.0', port: int = 8080):
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    print(f'[*] fake-cloud listening on http://{host}:{port}')
+    httpd.serve_forever()
+
+
+if __name__ == '__main__':
+    serve()
