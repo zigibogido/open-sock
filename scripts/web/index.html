@@ -118,6 +118,20 @@
   .subsection { padding-top: 16px; margin-top: 16px; border-top: 1px solid var(--border); }
   .subsection:first-child { padding-top: 0; margin-top: 0; border-top: none; }
   .subsection h2 { font-size: 0.95rem; }
+
+  /* Mobile: the settings-grid's 400px column minimum forces horizontal
+     scrolling on any phone screen, and the fixed label width crowds
+     everything else out of a narrow row -- both just get dropped below
+     this breakpoint rather than trying to shrink in place. */
+  @media (max-width: 480px) {
+    body { padding: 10px; }
+    .settings-grid { grid-template-columns: 1fr; }
+    label { min-width: auto; width: 100%; }
+    input[type=number], input[type=text] { width: 90px; }
+    select { width: auto; flex: 1; min-width: 0; }
+    input[type=checkbox] { width: 20px; height: 20px; flex-shrink: 0; }
+    button { padding: 10px 16px; }
+  }
 </style>
 </head>
 <body>
@@ -210,6 +224,30 @@
         <button onclick="setAlerts()">Apply</button>
       </div>
       <div id="alerts-status" class="status"></div>
+    </div>
+
+    <div class="subsection settings-card loading" id="card-base-alerts">
+      <h2>Base alerts (push/voice prompts)</h2>
+      <div class="sub" style="margin:-4px 0 10px;">The app's four notification toggles -- distinct from the
+        Heart rate alert thresholds above, which only set when an alert fires, not whether it's announced.
+        Each toggle applies immediately, no separate Apply button.</div>
+      <div class="checkbox-row" style="margin-bottom:8px;">
+        <input type="checkbox" id="base_alert_hr" data-prompt="hr">
+        <label for="base_alert_hr" style="min-width:auto;">Heart rate out of range</label>
+      </div>
+      <div class="checkbox-row" style="margin-bottom:8px;">
+        <input type="checkbox" id="base_alert_sock" data-prompt="sock">
+        <label for="base_alert_sock" style="min-width:auto;">Sock disconnected</label>
+      </div>
+      <div class="checkbox-row" style="margin-bottom:8px;">
+        <input type="checkbox" id="base_alert_worn" data-prompt="worn">
+        <label for="base_alert_worn" style="min-width:auto;">Sock not worn correctly</label>
+      </div>
+      <div class="checkbox-row">
+        <input type="checkbox" id="base_alert_battery" data-prompt="battery">
+        <label for="base_alert_battery" style="min-width:auto;">Sock low battery</label>
+      </div>
+      <div id="base-alerts-status" class="status"></div>
     </div>
 
     <div class="subsection settings-card loading" id="card-mode">
@@ -387,6 +425,22 @@ async function setAlerts() {
   } catch (e) { setStatus('alerts-status', e.message, false); }
 }
 
+for (const el of document.querySelectorAll('#card-base-alerts input[type=checkbox]')) {
+  el.addEventListener('change', () => setBaseAlert(el.dataset.prompt, el.checked, el));
+}
+
+async function setBaseAlert(prompt, on, el) {
+  setStatus('base-alerts-status', 'sending… (~8s, retries a few times over a lossy link)', true);
+  try {
+    const data = await api('/api/settings/prompts', { method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ prompt, on }) });
+    setStatus('base-alerts-status', `confirmed: base now reports tones_pushes=${data.after}`, true);
+  } catch (e) {
+    el.checked = !on; // revert the toggle -- the base never actually got the change
+    setStatus('base-alerts-status', e.message, false);
+  }
+}
+
 async function setMode() {
   const mode = parseInt(document.getElementById('working-mode').value, 10);
   setStatus('mode-status', 'sending… (~8s, retries a few times over a lossy link)', true);
@@ -415,6 +469,9 @@ function setSelectValue(selectId, value) {
   }
   el.value = strValue;
 }
+
+// Mirrors eufy_client.py's PROMPT_MASKS -- cmd 3516 tones_pushes bitmask.
+const PROMPT_MASKS = { hr: 0x03, worn: 0x04, battery: 0x10, sock: 0x20 };
 
 function paramValue(params, type) {
   const p = params.find(x => x.param_type === type);
@@ -488,6 +545,17 @@ async function loadCurrentSettings() {
       markFailed('card-alerts');
     }
 
+    const tonesPushes = paramValue(params, 3516);
+    if (tonesPushes !== null) {
+      const bits = parseInt(tonesPushes, 10);
+      for (const [name, mask] of Object.entries(PROMPT_MASKS)) {
+        document.getElementById(`base_alert_${name}`).checked = (bits & mask) !== 0;
+      }
+      markLoaded('card-base-alerts');
+    } else {
+      markFailed('card-base-alerts');
+    }
+
     const mode = paramValue(params, 3546);
     if (mode !== null) {
       document.getElementById('working-mode').value = mode;
@@ -504,6 +572,7 @@ async function loadCurrentSettings() {
     markFailed('card-volume');
     markFailed('card-movement');
     markFailed('card-alerts');
+    markFailed('card-base-alerts');
     markFailed('card-mode');
     setStatus('settings-load-status', 'could not load current settings: ' + e.message, false);
   }
