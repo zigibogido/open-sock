@@ -303,7 +303,7 @@ A prebuilt image is published to `ghcr.io/zigibogido/open-sock` whenever a versi
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.1.0
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc3  # see tags on ghcr.io for the latest
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
@@ -319,20 +319,43 @@ Copy `.env.example` to `.env` and fill it in, or build the image yourself with `
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `EUFY_AES_KEY` | required | 16-character device key |
-| `EUFY_ACCOUNT_ID` | required | account ID used in command packets |
+| `EUFY_AES_KEY` | unset | 16-character device key; only needed if you extracted it manually (see `docs/findings.md`) instead of using the pairing wizard below |
+| `EUFY_ACCOUNT_ID` | unset | account ID used in command packets; same caveat as above |
 | `EUFY_BASE_IP` | `10.10.10.10` | IP address of the base on your network |
-| `EUFY_BIND_HOST` | `127.0.0.1` | address the web UI and API listen on |
+| `EUFY_BIND_HOST` | `0.0.0.0` | address the web UI and API listen on |
 | `EUFY_PORT` | `8420` | port for the web UI and API |
 | `EUFY_LOCAL_PORT` | `0` (random) | fixed local UDP port for the base protocol; `.env.example` sets `32109`, use it if a firewall pins the port |
 | `EUFY_HISTORY_INTERVAL` | `90` | seconds between history samples |
 | `EUFY_API_TOKEN` | empty | optional bearer token for the API |
+| `EUFY_ENABLE_CLOUD` | `1` | run the fake-cloud endpoints (`cloud_server.py`) a paired base reports to |
+| `EUFY_CLOUD_PORT` | `8080` | port for the fake-cloud endpoints |
+| `EUFY_ENABLE_SETUP` | `1` | run the one-time BLE pairing wizard (HTTPS) |
+| `EUFY_SETUP_PORT` | `8443` | port for the pairing wizard |
+| `EUFY_MQTT_HOST` | unset | if set, publishes telemetry to Home Assistant via MQTT discovery |
 
-The key and account ID belong to your own base and app account and are not part of this repository. `docs/findings.md` describes how they were found on one device.
+Without `EUFY_AES_KEY`/`EUFY_ACCOUNT_ID` set, the container still starts fine -- the dashboard, fake-cloud and pairing wizard all come up -- but LAN API calls return a clear error until a base has actually been paired (via the wizard, or manual extraction).
 
-Use host networking. The base replies from a different UDP source port than the one the client sends to, so a stateful firewall drops the replies unless it allows UDP from the base to `EUFY_LOCAL_PORT`.
+### Minimal setup (single LAN, no network isolation)
 
-The server listens on localhost by default and has no authentication unless `EUFY_API_TOKEN` is set. Put it behind an authenticating reverse proxy instead of exposing it directly.
+Most people don't need a second NIC or a dedicated access point for this. The container needs exactly one thing from your firewall that a typical default-deny host firewall (`ufw`, etc.) will otherwise silently break:
+
+1. Put the base on your normal home LAN like any other device, and run the container (`network_mode: host`, as in the compose file above) on a machine on that same LAN.
+2. Allow the base's *reply* traffic through your firewall: it answers UDP from a different source port than the one you sent to, which a stateful firewall treats as an unsolicited inbound connection and drops. Allow UDP from the base's IP to `EUFY_LOCAL_PORT`. This is the one rule almost everyone hits — the same fix this project needed for itself (`sudo ufw allow from <base-ip>`).
+3. If `8420`/`8443` aren't reachable from wherever you're browsing from, open those too (e.g. `sudo ufw allow 8420/tcp`, `sudo ufw allow 8443/tcp`), scoped to your LAN.
+4. Open `https://<host>:8443/` from a phone or laptop with Bluetooth, physically near the base, and run through the pairing wizard (see "Self-hosted web UI" below). It self-mints a fake cloud identity and points the base at this container's own fake-cloud endpoint (`EUFY_CLOUD_PORT`, default `8080`) instead of Eufy's real servers — no manual AES-key extraction needed for a fresh base.
+5. That's the whole setup. The base will still make a handful of IP-level contacts to Eufy's real infrastructure regardless of `as_domain` (PPCS relay IPs, an NTP check, a UDP serial beacon — see "Does the base need the internet at all?" above); block those at your router only if you want full isolation, which is what the next section is for.
+
+### Network-isolated setup (optional, advanced)
+
+If you want the base fully dark — no contact with Eufy's infrastructure at all, not even the IP-level checks above — put it on its own access point or VLAN that a firewall mediates, rather than your normal LAN:
+
+- Default-deny everything leaving that network, with narrow exceptions only for DHCP, DNS, NTP, and the base's own protocol ports — answered *locally* (a wildcard DNS resolver, a local NTP responder, this container) rather than let through to the real internet.
+- Add `EUFY_CLOUD_PORT` (default `8080`) to that same exception list, same as the UDP reply port above — a paired base's `as_domain` calls land there, and if it's not excepted, pairing will *look* like it succeeded (the BLE writes ack regardless) while LAN control silently never comes up.
+- The dashboard (`EUFY_PORT`) and pairing wizard (`EUFY_SETUP_PORT`) only need to be reachable from your normal LAN, not from the isolated network itself.
+
+This is considerably more moving parts than most people need — reach for it only if "the base makes a few outbound IP connections to Eufy" is unacceptable for your situation, not as a default.
+
+The container binds `0.0.0.0` by default (so host networking actually exposes it on your LAN) and has no authentication unless `EUFY_API_TOKEN` is set. Put it behind an authenticating reverse proxy, or your own firewall rules, instead of exposing it directly to anything wider than your LAN.
 
 ## Repo layout
 
