@@ -1,43 +1,35 @@
 <!doctype html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Eufy base pairing</title>
-<style>
-  body { font-family: system-ui, sans-serif; max-width: 480px; margin: 2rem auto; padding: 0 1rem; }
-  label { display: block; margin-top: 1rem; font-weight: 600; }
-  input { width: 100%; padding: 0.5rem; font-size: 1rem; box-sizing: border-box; }
-  button { margin-top: 1rem; padding: 0.75rem 1.5rem; font-size: 1rem; }
-  button.secondary { background: none; border: 1px solid #888; }
-  #log { margin-top: 1.5rem; font-family: monospace; font-size: 0.85rem; white-space: pre-wrap; color: #555; }
-  #unsupported, #error { color: #b00020; margin-top: 1rem; }
-  #unsupported { display: none; }
-  #step-wifi, #step-finish { display: none; }
-  ul#networks { list-style: none; padding: 0; margin-top: 0.5rem; }
-  ul#networks li { padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; margin-bottom: 0.3rem; cursor: pointer; }
-  ul#networks li:hover { background: #f5f5f5; }
-  .hint { font-size: 0.85rem; color: #777; margin-top: 0.25rem; }
-  #qr-video { width: 100%; border-radius: 4px; margin-top: 0.5rem; display: none; background: #000; }
-  #qr-cancel { display: none; }
-</style>
+<title>Eufy Sock — setup</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<h1>Pair your Eufy base</h1>
-<p class="hint">If your browser showed a "connection not private" warning to get here, that's expected and safe to
-  click through -- this page is served by a certificate this server generated itself (needed for Web Bluetooth,
-  which requires HTTPS but not a publicly-trusted certificate), not a sign anything is wrong.</p>
+<h1>Eufy Sock — setup</h1>
+<div class="sub">Pair your base, then add your sock. Self-hosted, no app needed.</div>
 
-<div id="unsupported">
+<ol class="steps" id="steps">
+  <li id="pill-1" class="active">1 · Connect</li>
+  <li id="pill-2">2 · Wi-Fi</li>
+  <li id="pill-3">3 · Sock</li>
+</ol>
+
+<p class="hint" style="margin:0 0 14px">If your browser showed a "connection not private" warning to get here, that's
+  expected and safe to click through -- this page is served by a certificate this server generated itself (needed
+  for Web Bluetooth, which requires HTTPS but not a publicly-trusted certificate), not a sign anything is wrong.</p>
+
+<div id="unsupported" class="card err-card">
   <strong>This browser/connection can't do Bluetooth setup.</strong>
-  Web Bluetooth needs HTTPS (you should have gotten a "not private" warning
-  when this page loaded -- that's expected, see the note below) and isn't
-  available at all on iOS Safari/Chrome/Firefox. Use an Android phone or a
-  desktop with Bluetooth and Chrome/Edge, or the CLI fallback:
-  <code>python3 scripts/ble_pair_direct.py</code>.
+  <p class="hint">Web Bluetooth needs HTTPS (you should have gotten a "not private" warning
+  when this page loaded -- that's expected) and isn't available at all on iOS Safari/Chrome/Firefox.
+  Use an Android phone or a desktop with Bluetooth and Chrome/Edge, or the CLI fallback:
+  <code>python3 scripts/ble_pair_direct.py</code>.</p>
 </div>
 
-<div id="step-serial">
+<div id="step-serial" class="card">
+  <h2>1 · Connect to the base</h2>
   <label for="serial">Base serial number</label>
   <input id="serial" required pattern=".{16}" maxlength="16" minlength="16"
          placeholder="16 characters, printed/QR on the base's underside">
@@ -54,23 +46,25 @@
   <button id="connect-btn">Connect</button>
 </div>
 
-<div id="step-wifi">
-  <p>Scan for the base's own view of nearby networks, or type one in
-  manually.</p>
-  <button id="scan-btn">Scan for Wi-Fi networks</button>
-  <p class="hint">The base's radio is 2.4GHz-only -- it can't see or
-  report a 5GHz network at all, so anything listed here is guaranteed
-  compatible. If your router broadcasts the same name on both bands,
-  scanning avoids accidentally picking the 5GHz one.</p>
+<div id="step-wifi" class="card">
+  <h2>2 · Wi-Fi</h2>
+  <p class="hint" style="margin-top:0">Scan for the base's own view of nearby networks, or type one in manually.</p>
+  <button id="scan-btn" class="secondary">Scan for Wi-Fi networks</button>
+  <p class="hint">The base's radio is 2.4GHz-only -- it can't see or report a 5GHz network at all, so anything
+  listed here is guaranteed compatible. If your router broadcasts the same name on both bands, scanning avoids
+  accidentally picking the 5GHz one.</p>
   <ul id="networks"></ul>
 
   <label for="ssid">Wi-Fi network name (SSID)</label>
   <input id="ssid" required>
-  <p class="hint">Typing this manually doesn't check the band -- if this
-  SSID exists on both 2.4GHz and 5GHz, scanning above is safer.</p>
+  <p class="hint">Typing this manually doesn't check the band -- if this SSID exists on both 2.4GHz and 5GHz,
+  scanning above is safer.</p>
 
   <label for="psk">Wi-Fi password</label>
-  <input id="psk" type="password" required>
+  <div class="input-row">
+    <input id="psk" type="password" required autocomplete="off">
+    <button id="psk-toggle" type="button" class="secondary" aria-pressed="false" aria-label="Show password">Show</button>
+  </div>
 
   <label for="name">Device name (optional)</label>
   <input id="name" placeholder="Eufy base">
@@ -78,8 +72,18 @@
   <button id="pair-btn">Pair</button>
 </div>
 
-<div id="error"></div>
-<div id="log"></div>
+<div id="step-sock" class="card">
+  <h2>3 · Add your sock</h2>
+  <p id="sock-wait" class="hint" style="margin-top:0">Waiting for the base to come online…</p>
+  <p class="hint">Put the sock on the base first. The base plays a "ready to add" sound, then a success or
+  fail sound within about 90 seconds.</p>
+  <button id="sock-btn" disabled>Pair my sock</button>
+  <ul id="socks"></ul>
+  <div id="sock-status" class="status"></div>
+</div>
+
+<div id="error" class="status err"></div>
+<div class="card"><h2>Log</h2><pre id="log"></pre></div>
 
 <script src="pairing.js"></script>
 <script>
@@ -88,6 +92,15 @@ const errorEl = document.getElementById('error');
 const stepSerial = document.getElementById('step-serial');
 const stepWifi = document.getElementById('step-wifi');
 const networksEl = document.getElementById('networks');
+const stepSock = document.getElementById('step-sock');
+
+// Step indicator: pills for steps before n are "done", n is "active".
+function setStep(n) {
+  for (let i = 1; i <= 3; i++) {
+    const pill = document.getElementById(`pill-${i}`);
+    pill.className = i < n ? 'done' : i === n ? 'active' : '';
+  }
+}
 
 let handle = null; // set once connect() succeeds
 
@@ -218,36 +231,70 @@ document.getElementById('connect-btn').addEventListener('click', async () => {
     handle = await EufyPairing.connect({ deviceSn: serial, onStep: log });
     stepSerial.style.display = 'none';
     stepWifi.style.display = 'block';
+    setStep(2);
   } catch (e) {
     errorEl.textContent = `Connect failed: ${e.message}`;
     console.error(e);
   }
 });
 
+function addNetworkMessage(text) {
+  const li = document.createElement('li');
+  li.className = 'msg';
+  li.textContent = text;
+  networksEl.appendChild(li);
+}
+
 document.getElementById('scan-btn').addEventListener('click', async () => {
+  const btn = document.getElementById('scan-btn');
   errorEl.textContent = '';
-  networksEl.innerHTML = '<li>Scanning...</li>';
+  networksEl.innerHTML = '';
+  addNetworkMessage('Scanning… (up to 20 seconds)');
+  btn.disabled = true;
   try {
-    const results = await EufyPairing.scanWifi(handle, guessCountryCode());
+    const results = await EufyPairing.scanWifi(handle, guessCountryCode(), { onStep: log });
     networksEl.innerHTML = '';
     if (!results.length) {
-      networksEl.innerHTML = '<li>No networks found -- try again or enter one manually below.</li>';
+      const n = results.stats ? results.stats.received : 0;
+      addNetworkMessage(n
+        ? `The base replied (${n} message${n === 1 ? '' : 's'}) but listed no networks -- try again or type one below.`
+        : 'The base did not answer the scan -- try again, or type your network name below.');
       return;
     }
     for (const net of results) {
       const li = document.createElement('li');
-      li.textContent = `${net.ssid} (${net.security}, signal ${net.rssi})`;
+      li.textContent = net.ssid;
+      const meta = document.createElement('div');
+      meta.className = 'net-meta';
+      meta.textContent = `${net.security}, signal ${net.rssi}`;
+      li.appendChild(meta);
       li.addEventListener('click', () => { document.getElementById('ssid').value = net.ssid; });
       networksEl.appendChild(li);
     }
   } catch (e) {
-    errorEl.textContent = `Scan failed: ${e.message}`;
+    networksEl.innerHTML = '';
+    errorEl.textContent = `Scan failed: ${e.message} -- you can still type your network name below.`;
     console.error(e);
+  } finally {
+    btn.disabled = false;
   }
 });
 
+// Show/hide the Wi-Fi password.
+document.getElementById('psk-toggle').addEventListener('click', () => {
+  const psk = document.getElementById('psk');
+  const btn = document.getElementById('psk-toggle');
+  const show = psk.type === 'password';
+  psk.type = show ? 'text' : 'password';
+  btn.textContent = show ? 'Hide' : 'Show';
+  btn.setAttribute('aria-pressed', String(show));
+  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+});
+
 document.getElementById('pair-btn').addEventListener('click', async () => {
+  const pairBtn = document.getElementById('pair-btn');
   errorEl.textContent = '';
+  pairBtn.disabled = true;
   const ssid = document.getElementById('ssid').value;
   const psk = document.getElementById('psk').value;
   const account = randomAccountId();
@@ -281,9 +328,117 @@ document.getElementById('pair-btn').addEventListener('click', async () => {
     log(`  account_id: ${completeData.account_id}`);
     log(`  aes_key:    ${completeData.aes_key}`);
     log('\nPairing complete. LAN control should come up within ~70s.');
+    startSockStep();
   } catch (e) {
     errorEl.textContent = `Pairing failed: ${e.message}`;
     console.error(e);
+    pairBtn.disabled = false;
+  }
+});
+
+// --- Step 3: add the sock ------------------------------------------------
+// Only offered once the base is confirmed paired: /api/base-status says the
+// credentials are saved AND the base answers on the LAN. Then "Pair my sock"
+// scans (cmd 3500) and binds (cmd 3501) on the server, and the page confirms
+// by watching for live sock telemetry.
+const sockBtn = document.getElementById('sock-btn');
+const sockWaitEl = document.getElementById('sock-wait');
+const sockStatusEl = document.getElementById('sock-status');
+const socksEl = document.getElementById('socks');
+let dashboardPort = 8420;
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function sockStatus(msg, cls) { sockStatusEl.textContent = msg; sockStatusEl.className = 'status' + (cls ? ' ' + cls : ''); }
+
+async function getJson(url, opts) {
+  const resp = await fetch(url, opts);
+  return resp.json();
+}
+
+async function startSockStep() {
+  stepWifi.style.display = 'none';
+  stepSock.style.display = 'block';
+  setStep(3);
+  sockBtn.disabled = true;
+  sockWaitEl.textContent = 'Waiting for the base to come online… (usually about a minute)';
+  const started = Date.now();
+  while (Date.now() - started < 4 * 60 * 1000) {
+    try {
+      const st = await getJson('/api/base-status');
+      dashboardPort = st.dashboard_port || dashboardPort;
+      if (st.reachable) {
+        sockWaitEl.textContent = 'The base is paired and online. Put the sock on the base, then press the button.';
+        sockBtn.disabled = false;
+        return;
+      }
+    } catch (e) { console.error(e); }
+    sockWaitEl.textContent = `Waiting for the base to come online… ${Math.round((Date.now() - started) / 1000)}s`;
+    await sleep(8000);
+  }
+  sockWaitEl.textContent = "The base hasn't answered on the network yet. Check it's powered and on Wi-Fi, then try again.";
+  sockBtn.textContent = 'Check again';
+  sockBtn.disabled = false;
+  sockBtn.onclick = () => { sockBtn.textContent = 'Pair my sock'; sockBtn.onclick = null; startSockStep(); };
+}
+
+async function bindSock(name) {
+  socksEl.innerHTML = '';
+  sockStatus(`Adding ${name || 'the sock'}… listen for the base's "ready to add" sound.`);
+  const res = await getJson('/api/sock/bind', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+  });
+  if (!res.ok) throw new Error(res.error || 'bind failed');
+  log(`Bind sent for ${res.name || 'the sock'}.`);
+  // The base reports the result with a sound; we confirm via live telemetry.
+  for (let i = 1; i <= 5; i++) {
+    sockStatus(`Waiting for the sock to connect… (check ${i} of 5)`);
+    const st = await getJson('/api/sock/status');
+    if (st.connected) {
+      const href = `http://${location.hostname}:${dashboardPort}/`;
+      sockStatusEl.className = 'status ok';
+      sockStatusEl.innerHTML = 'Sock connected. Open the <a href="' + href + '">dashboard</a>.';
+      return;
+    }
+  }
+  throw new Error("the sock didn't connect. Re-seat it on the base and press the button again.");
+}
+
+sockBtn.addEventListener('click', async () => {
+  if (sockBtn.onclick) return; // "Check again" mode handles itself
+  errorEl.textContent = '';
+  socksEl.innerHTML = '';
+  sockBtn.disabled = true;
+  try {
+    sockStatus('Looking for your sock…');
+    const scan = await getJson('/api/sock/scan', { method: 'POST' });
+    if (!scan.ok) throw new Error(scan.error || 'scan failed');
+    if (!scan.socks.length) throw new Error('no sock found. Is it on or next to the base? Re-seat it and try again.');
+    if (scan.socks.length === 1) {
+      await bindSock(scan.socks[0].name);
+    } else {
+      sockStatus('More than one sock found -- pick yours:');
+      for (const sock of scan.socks) {
+        const li = document.createElement('li');
+        li.textContent = sock.name;
+        const meta = document.createElement('div');
+        meta.className = 'net-meta';
+        meta.textContent = `signal ${sock.rssi}`;
+        li.appendChild(meta);
+        li.addEventListener('click', async () => {
+          sockBtn.disabled = true;
+          try { await bindSock(sock.name); }
+          catch (e) { sockStatus(`Couldn't add the sock: ${e.message}`, 'err'); }
+          sockBtn.disabled = false;
+        });
+        socksEl.appendChild(li);
+      }
+      return;
+    }
+  } catch (e) {
+    sockStatus(`Couldn't add the sock: ${e.message}`, 'err');
+    console.error(e);
+  } finally {
+    sockBtn.disabled = false;
   }
 });
 </script>

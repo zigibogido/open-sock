@@ -1,0 +1,77 @@
+/* Setup wizard styles. Mirrors the dashboard's look (scripts/web/index.html:
+   same palette, card, button and input styles) so onboarding and the
+   dashboard read as one app. Kept as a separate file so the dashboard page
+   itself is untouched; if the dashboard's tokens change, update these too. */
+:root {
+  --bg: #0f1115; --panel: #171a21; --border: #262b36; --text: #e6e8ec;
+  --muted: #8b93a3; --accent: #4f8cff; --ok: #3ddc84; --err: #ff5c5c;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  padding: 16px; max-width: 560px; margin-inline: auto;
+  color-scheme: dark;
+}
+h1 { font-size: 1.3rem; margin: 0 0 4px; }
+.sub { color: var(--muted); font-size: 0.85rem; margin-bottom: 16px; }
+.card {
+  background: var(--panel); border: 1px solid var(--border);
+  border-radius: 10px; padding: 16px; margin-bottom: 14px;
+}
+.card h2 { font-size: 1rem; margin: 0 0 10px; }
+.card.err-card { border-color: var(--err); }
+
+/* step indicator */
+.steps { list-style: none; display: flex; gap: 6px; padding: 0; margin: 0 0 14px; }
+.steps li {
+  flex: 1; text-align: center; font-size: 0.8rem; color: var(--muted);
+  background: #1b1f29; border: 1px solid var(--border); border-radius: 6px; padding: 6px 4px;
+}
+.steps li.active { background: var(--accent); border-color: var(--accent); color: white; }
+.steps li.done { color: var(--ok); border-color: var(--ok); }
+
+label { display: block; font-size: 0.85rem; color: var(--muted); margin: 12px 0 4px; }
+input[type=text], input[type=password], input:not([type]) {
+  width: 100%; background: #0c0e12; border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 8px 10px; font-size: 0.95rem;
+}
+input:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+.input-row { display: flex; gap: 8px; align-items: stretch; }
+.input-row input { flex: 1; min-width: 0; }
+
+button {
+  background: var(--accent); color: white; border: none; border-radius: 6px;
+  padding: 8px 14px; font-size: 0.9rem; cursor: pointer; margin-top: 12px;
+}
+.input-row button { margin-top: 0; }
+button:hover { filter: brightness(1.1); }
+button:disabled { opacity: 0.5; cursor: default; filter: none; }
+button.secondary { background: #2a2f3b; }
+
+.hint { font-size: 0.82rem; color: var(--muted); margin: 6px 0 0; }
+.status { font-size: 0.82rem; margin-top: 8px; min-height: 1.2em; }
+.status.ok { color: var(--ok); }
+.status.err { color: var(--err); }
+a { color: var(--accent); }
+code { background: #0c0e12; padding: 1px 5px; border-radius: 4px; }
+
+/* scan results, same tile look as the dashboard's telemetry items */
+ul#networks, ul#socks { list-style: none; padding: 0; margin: 10px 0 0; }
+ul#networks li, ul#socks li {
+  background: #0c0e12; border: 1px solid var(--border); border-radius: 6px;
+  padding: 8px 10px; margin-bottom: 6px; cursor: pointer; font-size: 0.9rem;
+}
+ul#networks li:hover, ul#socks li:hover { border-color: var(--accent); }
+ul#networks li.msg { cursor: default; color: var(--muted); }
+ul#networks li.msg:hover { border-color: var(--border); }
+.net-meta { color: var(--muted); font-size: 0.78rem; }
+
+#qr-video { width: 100%; border-radius: 6px; margin-top: 8px; display: none; background: #000; }
+#qr-cancel { display: none; }
+#log {
+  margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.78rem;
+  white-space: pre-wrap; color: var(--muted); max-height: 260px; overflow: auto;
+}
+#unsupported { display: none; }
+#step-wifi, #step-sock { display: none; }

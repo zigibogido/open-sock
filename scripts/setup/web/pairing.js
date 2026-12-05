@@ -213,10 +213,18 @@ class NotifyQueue {
   async pop(timeoutMs) {
     if (this._items.length) return this._items.shift();
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('notify timeout')), timeoutMs);
-      this._waiters.push((item) => { clearTimeout(timer); resolve(item); });
+      const waiter = (item) => { clearTimeout(timer); resolve(item); };
+      const timer = setTimeout(() => {
+        // Remove ourselves: a stale waiter would otherwise swallow the next
+        // push() (resolving an already-rejected promise) and lose that item.
+        const i = this._waiters.indexOf(waiter);
+        if (i >= 0) this._waiters.splice(i, 1);
+        reject(new Error('notify timeout'));
+      }, Math.max(0, timeoutMs));
+      this._waiters.push(waiter);
     });
   }
+  clear() { this._items.length = 0; }
 }
 
 // Phase 1: scan + GATT connect + the key-exchange handshake. Returns a
@@ -282,7 +290,7 @@ async function connect({ deviceSn, onStep }) {
 // one scan-result object {ssid, bssid, security, rssi} -- one entry per
 // chunk, not one big fragmented array (also confirmed from a real
 // capture) -- until a final {scanlist_num: N} marks the end of the burst.
-async function scanWifi(handle, countryCode, { timeoutMs = 15000 } = {}) {
+async function scanWifi(handle, countryCode, { timeoutMs = 20000, idleMs = 4000, onStep = () => {} } = {}) {
   const { session, write, queue } = handle;
   // No zero-align here either -- not independently confirmed for this
   // specific message the way msg_id 1/3/4/5 are (see encryptJson()'s
@@ -291,22 +299,52 @@ async function scanWifi(handle, countryCode, { timeoutMs = 15000 } = {}) {
   // remaining guess inconsistent with everything else now fixed.
   const trigger = utf8(`${session.deviceSn},${countryCode}`);
   const ct = await aesCbcEncrypt(trigger, session.iv, session.aesKey);
-  await write(frameMessage(ct, MSG_WIFI_SCAN));
+
+  // Anything the device pushed since the key exchange (unsolicited status
+  // notifications) must not be mistaken for scan results.
+  queue.clear();
+  onStep(`Requesting Wi-Fi scan (country ${countryCode})...`);
+  await Promise.race([
+    write(frameMessage(ct, MSG_WIFI_SCAN)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('BLE write timed out')), 8000)),
+  ]);
 
   const results = [];
-  const deadline = Date.now() + timeoutMs;
+  let received = 0;
+  let undecodable = 0;
+  const started = Date.now();
+  const deadline = started + timeoutMs;
+  let lastChunk = started;
   while (Date.now() < deadline) {
+    // Before the first chunk wait for the overall deadline; once chunks are
+    // flowing, give up after idleMs of silence instead of waiting it all out.
+    const wait = results.length || received ? Math.min(idleMs - (Date.now() - lastChunk), deadline - Date.now())
+                                             : deadline - Date.now();
+    if (wait <= 0) break;
     let raw;
     try {
-      raw = await queue.pop(deadline - Date.now());
+      raw = await queue.pop(wait);
     } catch {
       break; // timed out waiting for the next chunk -- return what we have
     }
-    const { body } = unframeMessage(raw);
-    const msg = await session.decryptJson(body);
+    received += 1;
+    lastChunk = Date.now();
+    let msg;
+    try {
+      const { body } = unframeMessage(raw);
+      msg = await session.decryptJson(body);
+    } catch (e) {
+      undecodable += 1;
+      onStep(`  (skipped an undecodable notification: ${e.message})`);
+      continue;
+    }
     if ('scanlist_num' in msg) break; // end-of-burst marker
     if (msg.ssid) results.push(msg);
   }
+  onStep(`Scan finished: ${results.length} network(s) from ${received} notification(s)` +
+         (undecodable ? `, ${undecodable} undecodable` : '') +
+         ` in ${((Date.now() - started) / 1000).toFixed(1)}s.`);
+  results.stats = { received, undecodable, ms: Date.now() - started };
   return results;
 }
 

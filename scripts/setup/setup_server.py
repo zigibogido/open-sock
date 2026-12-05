@@ -42,6 +42,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_timezone()
         if self.path == '/api/cloud-domain':
             return self._handle_cloud_domain()
+        if self.path == '/api/base-status':
+            return self._handle_base_status()
+        if self.path == '/api/sock/status':
+            return self._handle_sock_status()
         rel = self.path.lstrip('/') or 'index.html'
         target = (WEB_DIR / rel).resolve()
         if WEB_DIR.resolve() not in target.parents and target != WEB_DIR.resolve():
@@ -50,7 +54,8 @@ class Handler(BaseHTTPRequestHandler):
             target = WEB_DIR / 'index.html'
         data = target.read_bytes()
         self.send_response(200)
-        self.send_header('Content-Type', 'text/html' if target.suffix == '.html' else 'application/javascript')
+        ctype = {'.html': 'text/html', '.css': 'text/css'}.get(target.suffix, 'application/javascript')
+        self.send_header('Content-Type', ctype)
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -99,7 +104,107 @@ class Handler(BaseHTTPRequestHandler):
         cloud_port = os.environ.get('EUFY_CLOUD_PORT', '8080')
         return self._send_json(200, {'ok': True, 'as_domain': f'http://{host}:{cloud_port}'})
 
+    # --- sock step (after the base is paired) ---------------------------
+    # All of these talk to the base over the LAN, so they take the same
+    # in-process lock the dashboard API and sampler use (lan_server._lock),
+    # then eufy_client's cross-process LAN lock for the shared UDP port.
+
+    def _lan(self):
+        import eufy_client
+        import server as lan_server
+        return eufy_client, lan_server
+
+    def _handle_base_status(self):
+        """Is the base paired (credentials saved) and answering on the LAN?
+        The wizard polls this after pair-complete, and only offers the sock
+        step once it says reachable."""
+        paired = False
+        try:
+            data = json.loads(Path(CREDENTIALS_PATH).read_text())
+            paired = bool(data.get('aes_key') and data.get('account_id'))
+        except (OSError, ValueError):
+            pass
+        dash_port = int(os.environ.get('EUFY_PORT', '8420'))
+        if not paired:
+            return self._send_json(200, {'ok': True, 'paired': False, 'reachable': False,
+                                         'dashboard_port': dash_port})
+        eufy_client, lan_server = self._lan()
+        try:
+            with lan_server._lock:
+                with eufy_client.EufyBaseSession():
+                    pass
+            return self._send_json(200, {'ok': True, 'paired': True, 'reachable': True,
+                                         'dashboard_port': dash_port})
+        except eufy_client.EufyBaseError as e:
+            return self._send_json(200, {'ok': True, 'paired': True, 'reachable': False,
+                                         'error': str(e), 'dashboard_port': dash_port})
+
+    def _scan_socks(self):
+        """cmd 3500 via the same client sock_pair.py uses. Returns the base's
+        scan_list entries whose name contains "Sock", strongest first. Caller
+        must hold the locks."""
+        import sock_pair
+        try:
+            out = sock_pair.run_client({'cmd': 3500, 'payload': {}}, 60)
+        except SystemExit as e:  # run_client exits on a client failure
+            raise RuntimeError(str(e))
+        return sorted(sock_pair.find_socks(out), key=lambda d: d.get('rssi', -999), reverse=True)
+
+    def _handle_sock_scan(self):
+        eufy_client, lan_server = self._lan()
+        try:
+            with lan_server._lock, eufy_client.lan_lock():
+                socks = self._scan_socks()
+        except (RuntimeError, eufy_client.EufyBaseError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        # Names and signal only -- the MAC stays on the server.
+        return self._send_json(200, {'ok': True, 'socks': [
+            {'name': d.get('dev_name', ''), 'rssi': d.get('rssi')} for d in socks]})
+
+    def _handle_sock_bind(self):
+        """Fresh scan, then cmd 3501 for the chosen sock, back to back under
+        one lock: the bind only works right after a scan (findings, "SOCK
+        PAIRING WORKS FROM OUR OWN CLIENT"). The outcome is async (60 s +
+        30 s windows on the base) -- the page confirms via /api/sock/status."""
+        length = int(self.headers.get('Content-Length', 0))
+        try:
+            body = json.loads(self.rfile.read(length) or b'{}')
+        except ValueError:
+            return self._send_json(400, {'ok': False, 'error': 'invalid JSON'})
+        want = body.get('name')
+        import sock_pair
+        eufy_client, lan_server = self._lan()
+        try:
+            with lan_server._lock, eufy_client.lan_lock():
+                socks = self._scan_socks()
+                if not socks:
+                    return self._send_json(200, {'ok': False, 'error':
+                        'no sock found -- is it on or next to the base? Re-seat it and try again.'})
+                pick = next((d for d in socks if d.get('dev_name') == want), None) or socks[0]
+                try:
+                    sock_pair.run_client({'cmd': 3501, 'payload': {'mac': pick['mac']}}, 60)
+                except SystemExit as e:
+                    raise RuntimeError(str(e))
+        except (RuntimeError, eufy_client.EufyBaseError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {'ok': True, 'sent': True, 'name': pick.get('dev_name', '')})
+
+    def _handle_sock_status(self):
+        """Is the base receiving live sock telemetry (cmd 3503)? A long poll
+        (~25 s) because the base pushes it about every 20 s."""
+        eufy_client, lan_server = self._lan()
+        try:
+            with lan_server._lock:
+                eufy_client.read_telemetry()
+            return self._send_json(200, {'ok': True, 'connected': True})
+        except eufy_client.EufyBaseError as e:
+            return self._send_json(200, {'ok': True, 'connected': False, 'detail': str(e)})
+
     def do_POST(self):
+        if self.path == '/api/sock/scan':
+            return self._handle_sock_scan()
+        if self.path == '/api/sock/bind':
+            return self._handle_sock_bind()
         if self.path != '/api/pair-complete':
             return self.send_error(404)
         length = int(self.headers.get('Content-Length', 0))
