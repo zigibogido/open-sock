@@ -15,6 +15,7 @@ app uses.
   credentials, registration), adding the sock, the dashboard (live telemetry,
   history charts, brightness, speaker volume, working mode, voice-prompt toggles).
   Also confirmed: running the base on a network with **no internet at all**.
+- **Known issue:** the base voice-prompt toggles ("Base alerts") only work some of the time; being investigated.
 - **Fixed but not yet confirmed on hardware:** the heart-rate alert card.
 - **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`),
   EU region. A second base is the real test of the per-device parts (the derived
@@ -38,7 +39,7 @@ app uses.
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc19   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc20   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped

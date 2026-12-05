@@ -2,9 +2,16 @@
 
 **State: the self-hosted stack works end to end on one base.** Pairing through the wizard, adding the sock
 from the wizard's step 3, the dashboard (telemetry, history, settings, volume) and a fully isolated network
-all work on real hardware. Latest release: **`v0.2.0-rc19`** (image `ghcr.io/zigibogido/open-sock:0.2.0-rc19`;
+all work on real hardware. Latest release: **`v0.2.0-rc20`** (image `ghcr.io/zigibogido/open-sock:0.2.0-rc20`;
 the image tag has no `v`). Branch `claude/eufy-app-reverse-engineer-bridge-hju3bx`. README is the user-facing
 doc; `docs/isolated-network.md` is the no-internet recipe; `docs/commands.md` the packet/command reference.
+
+## Open before signing off: base alert (voice prompt) toggles are unreliable
+Reported ~1 in 10. rc20 hardens the code path (single session, verified, retried, honest errors) but the root cause
+is **not found**; see the entry "Base alert (voice prompt) toggles unreliable" below. Collect on the rig after pulling rc20,
+toggling a prompt five times: (a) `docker logs open-sock --since 10m 2>&1 | grep -E 'settings/prompts|Traceback|no pong|no announce'`;
+(b) the dump rows for param 3516/3520 with their `dev_type`; (c) the session gap test. (b) and (c) are both in `tools/diag_prompts.py` (read-only): `docker exec -i open-sock python3 - < tools/diag_prompts.py`. Suspects left:
+the sock slot's channel is not 44, back-to-back sessions from the fixed port, Mute-mode prompts living in a different field.
 
 ## Next session (the user's list)
 1. **Final testing** of everything below that is not yet confirmed live.
@@ -32,6 +39,7 @@ doc; `docs/isolated-network.md` is the no-internet recipe; `docs/commands.md` th
 | Dashboard params/settings load (full 77-row dump) | confirmed | rc17 |
 | Base volume write + preview tone | confirmed | rc18 |
 | Heart-rate alert card (cmd 3519, now 11 fields) | **NOT confirmed** (only a manual 11-field write was seen to be processed) | rc19 |
+| Base alert (voice prompt) toggles | **unreliable (~1 in 10)**, hardened in rc20, root cause unknown | rc20 |
 | A second base / sock / firmware | **never tried**; the license algorithm was verified on one real sample plus live on one base | - |
 | Home Assistant bridge | untested sketch | - |
 
@@ -46,9 +54,10 @@ doc; `docs/isolated-network.md` is the no-internet recipe; `docs/commands.md` th
   validate the cert): `unbind_hub_force` any ack; `check_hub` must be `code 20003` or a fresh base idles. After
   `msg 5` it calls `as_domain` over plain HTTP: stub paths always ack (even non-JSON bodies); `check_hub` now `0`.
   Sock add also needs `bind_devs`/`unbind_devs`/`update_devs_info`/`upload_devs_params`/`upload_sensor_record`.
-- **cmd 3519 only lands as the full 11-field payload** (adds `hr_warning_down_real`, `hr_warning_up_real`,
-  `o2_warning_down_real`): the subtype claims a 368-byte ciphertext, and the base silently drops a packet whose
-  length differs. 3515/3516/3546 match with the wizard's 40-char account.
+- **cmd 3519 is sent as the app's full 11-field payload** (adds `hr_warning_down_real`, `hr_warning_up_real`,
+  `o2_warning_down_real`, mirroring the warning values). I first believed the 8-field form was dropped for not
+  matching the subtype's 368-byte length field; **that was wrong**: the base does not enforce that field for JSON
+  commands (3500 worked with a longer claimed length; see "VOLUME WRITE WORKS"). Kept for parity with the real app.
 - **The base answers the LAN probe from a different source port**, so a firewalled host needs a fixed
   `EUFY_LOCAL_PORT` (32109) and an allow rule. The dashboard sampler and `sock_pair.py` share it via a file lock.
 - **Volume is a legacy raw-int write (cmd 1235) plus a JSON cmd 1201 tone**; outgoing msgids must keep counting
@@ -2579,5 +2588,12 @@ Revisited the open "`<serial_suffix>-<6_digit_code>-M`, code/trailing-letter une
 - Test: `tools/test_volume_write.py`. Needs a live check on the base (volume change + DiDi.wav preview tone).
 
 ## Dashboard alert card now sends the full cmd 3519 payload (2026-12-05, rc19)
-- `setAlerts()` sent 8 fields; the real app's cmd 3519 carries 11 (adds `hr_warning_down_real`, `hr_warning_up_real`, `o2_warning_down_real`, mirroring the matching warning values; README lists the set). The 3519 subtype claims a 368-byte ciphertext; 8 fields pad to 288 for any account length, 11 fields give 368 for 36-40 char accounts. The notes say a packet whose length doesn't match its subtype is silently dropped, and a manual write with the 11 fields was processed live (the transient 3529 flag pulsed), so the card's writes were very likely being dropped. Not confirmed live that the 8-field version was dropped.
+- `setAlerts()` sent 8 fields; the real app's cmd 3519 carries 11 (adds `hr_warning_down_real`, `hr_warning_up_real`, `o2_warning_down_real`, mirroring the matching warning values; README lists the set). The 3519 subtype's length field says 368; 8 fields pad to 288, 11 fields to 368 for 36-40 char accounts. **CORRECTION (same day): I took that mismatch to mean the card's writes were being dropped. It does not: the base does not enforce the length field for JSON commands (findings 'VOLUME WRITE WORKS': 3500 worked with a longer claimed length), so the 8-field form may well have worked.** A manual 11-field write was processed live (the transient 3529 flag pulsed). The change is kept because it matches the real app's packet, not because it is a proven fix.
 - Fix: the card sends the three `_real` fields, and `/api/settings/alerts` fills any missing ones and sorts the payload into the app's alphabetical key order, so curl/API callers get a correct packet too. Test: `tools/test_alerts_payload.py`.
+
+## Base alert (voice prompt) toggles unreliable, "about 1 in 10" (2026-12-05, rc20) -- NOT root-caused
+- How they work: cmd 3516 `{move_threshold, tones_pushes}`; `tones_pushes` is a bitmask (low bits 0x03 hr, 0x04 worn, 0x10 battery, 0x20 sock), `move_threshold` is param 3520; readback is param 3516/dev_type 44. JSON subtype channel byte is `0x2c` (44, the sock's channel). The app also sends 3516 periodically.
+- Firmware (`parse_app_js_cmd` case `0xdbc` -> `zx_app_cmd_bbm_sock_tones_pushes_set(payload, channel)`): the only gate is `zx_get_dev_by_channel(channel)`; if no device has that channel it logs "no such device found" and silently does nothing. Otherwise it stores both ints as LE16 at `+0x1a2` (tones) and `+0x1a4` (threshold) in that device's struct and calls `write_config_param(6)`. Nothing else gates it. Neighbouring handlers `zx_app_cmd_bbm_sock_silent_mode_pushes_set` and `..._silent_mode_set` exist: Mute working mode (cmd 3546) appears to have its own prompt set; unmapped, not investigated.
+- **Wrong theory, retracted:** I first thought the write was dropped when its ciphertext length differs from the subtype's length field (it pads to 144 vs a claimed 160 for small `move_threshold`/`tones_pushes`). The notes ("VOLUME WRITE WORKS") say the base does not enforce that field for JSON commands, and 3500 worked with a longer claimed length. The same mistake had put a false claim about cmd 3519 into the rc19 notes; corrected there.
+- Dashboard defects found and fixed in rc20 (real regardless of the cause): `set_prompt` opened three sessions back to back (read, write, read) from the same fixed port; the page said "confirmed" without comparing the final value to what was written; a missing sock row raised a bare `KeyError`. Now one session, the bit is checked after each write window, the (absolute) write is retried up to 3 times, and a base that does not show the change raises a clear error so the toggle reverts. Test: `tools/test_set_prompt.py`.
+- **Still unknown; needs data from the base:** (1) which `dev_type` the sock's rows carry in the dump (44 vs 45: a write to channel 44 fails if the sock slot is elsewhere); (2) the status/error of each failed toggle in the container log; (3) whether back-to-back sessions from the fixed port are the problem (the base keeps a session for a while; `set_volume.py` retries for that reason). Diagnostics are in the handover.

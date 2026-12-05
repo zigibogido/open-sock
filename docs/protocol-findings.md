@@ -310,9 +310,11 @@ So the app's four base-alert toggles map onto the **same low bits already in `PR
   decrypted in the cold-start capture. Replaying a captured ciphertext only works for the key it was captured
   under; with any other key the base never sees a valid hello and falls back to the reduced behaviour described
   under "Encryption" (here: only the 37 base-scoped params, no sock rows). `eufy_client.capability_block()` computes it.
-- **Write packets carry a length-dependent subtype.** Bytes 2-3 of the 12-byte subtype are the ciphertext length
-  (little-endian); a packet whose real length differs is silently dropped. For cmd 3519 the length is 368, which
-  needs the three `_real` fields (11 fields); the 8-field form pads to 288. Check the length before blaming a value.
+- **The subtype's length field (bytes 2-3, little-endian = ciphertext length) is NOT enforced for JSON commands.**
+  3500 worked live claiming 144 bytes while its real ciphertext is 112 (findings, "VOLUME WRITE WORKS"). An earlier
+  version of this note said a mismatch silently drops the packet; that was wrong, so do not blame a length mismatch
+  for a write that "does nothing". The header's channel byte and `commandType` do matter (a legacy 12xx command inside
+  commandType 1350 is ignored). The dashboard still sends cmd 3519 in the app's full 11-field shape (368 bytes).
 - **The base replies from a different source port** than the one a client sent to, so a stateful firewall drops
   the replies unless the client's local port is fixed and allowed. The base binds a session to the exact
   (IP, port) pair from its handshake and tracks a per-channel msgid; a second `collect()` in the same session

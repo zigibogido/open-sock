@@ -245,7 +245,7 @@ docker logs open-sock --since 10m 2>&1 | grep -E ' (400|404) |non-JSON'   # shou
 | `Address already in use` | Another process held the fixed port | Image ≥ `rc13` serialises this |
 | Sock: "ready to add" then "unable to add" | Cloud returned `404` for `bind_devs` | Image ≥ `rc13` |
 | Dashboard: `partial dump (37 params)` | The client's hello was a replayed ciphertext for another key | Image ≥ `rc17` |
-| Volume or alert changes do nothing | Missing legacy packet / `_real` fields | Image ≥ `rc18` / `rc19` |
+| Volume changes do nothing | The dashboard had no legacy volume write | Image ≥ `rc18` |
 
 ## 8. Limits and cautions
 

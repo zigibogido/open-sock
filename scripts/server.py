@@ -188,10 +188,10 @@ class Handler(BaseHTTPRequestHandler):
                 missing = [k for k in required if k not in body]
                 if missing:
                     return self._send_json(400, {'ok': False, 'error': f'missing fields: {missing}'})
-                # The base only accepts the full 11-field payload (the app's, in
-                # alphabetical key order): the three "_real" fields mirror their
-                # warning values, and a shorter packet doesn't match the 368-byte
-                # subtype and is silently dropped. Fill them in for any caller.
+                # Send the app's full 11-field payload in its alphabetical key order:
+                # the three "_real" fields mirror their warning values. (Matching the
+                # real app's packet; NOT shown to be required -- the base does not
+                # enforce the subtype's length field for JSON commands.)
                 for k in ('hr_warning_down', 'hr_warning_up', 'o2_warning_down'):
                     body.setdefault(k + '_real', body[k])
                 payload = dict(sorted(body.items()))

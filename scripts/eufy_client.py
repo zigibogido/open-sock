@@ -477,16 +477,54 @@ def _param_map(dump):
     return {int(p['param_type']): p['param_value'] for p in dump['params']}
 
 
-def set_prompt(name: str, on: bool) -> dict:
-    """Read-modify-write one voice prompt bit, then read back."""
+def _session_dump(sess, duration: float = 8.0, attempts: int = 3, need=(3516, 3520)) -> dict:
+    """param_type -> value from a dump read inside an open session (no reconnect).
+    Requires the sock-scoped rows named in `need`; a base that is not reporting them
+    gets a clear error instead of a KeyError."""
+    last = 'no params dump seen in the window'
+    for _ in range(attempts):
+        d = sess.collect(duration=duration)['params']
+        if d and all('param_type' in p for p in d['params']):
+            m = _param_map(d)
+            if all(k in m for k in need):
+                return m
+            last = (f"the base is not reporting the sock's settings "
+                    f"({len(d['params'])} params, missing rows {[k for k in need if k not in m]})")
+    raise EufyBaseError(last)
+
+
+def set_prompt(name: str, on: bool, attempts: int = 3) -> dict:
+    """Read-modify-write one voice-prompt bit and verify it, all in ONE session.
+
+    The old version opened three sessions back to back (read, write, read) and
+    reported success without comparing the result. Here the bit is checked after
+    every write window and the (absolute, so idempotent) write is repeated up to
+    `attempts` times; if the base still doesn't show the change we raise, and the
+    dashboard reverts the toggle and shows why."""
     mask = PROMPT_MASKS[name]
-    cur_map = _param_map(read_params())
-    cur, thr = int(cur_map[3516]), int(cur_map[3520])
-    new = (cur | mask) if on else (cur & ~mask)
-    if new != cur:
-        write_setting(3516, {'move_threshold': thr, 'tones_pushes': new})
-    after = int(_param_map(read_params())[3516])
-    return {'before': cur, 'written': new, 'after': after}
+    with EufyBaseSession() as sess:
+        cur_map = _session_dump(sess)
+        cur, thr = int(cur_map[3516]), int(cur_map[3520])
+        new = (cur | mask) if on else (cur & ~mask)
+        if new == cur:
+            return {'before': cur, 'written': new, 'after': cur}
+        after = cur
+        for _ in range(attempts):
+            res = sess.collect(duration=6.0,
+                               write_cmd={'cmd': 3516, 'payload': {'move_threshold': thr, 'tones_pushes': new}})
+            d = res['params']
+            m = _param_map(d) if d and all('param_type' in p for p in d['params']) else {}
+            if 3516 not in m:   # that window's dump was partial: read it back explicitly
+                try:
+                    m = _session_dump(sess, attempts=1)
+                except EufyBaseError:
+                    continue
+            after = int(m[3516])
+            if (after & mask) == (new & mask):
+                return {'before': cur, 'written': new, 'after': after}
+        raise EufyBaseError(
+            f"the base did not apply the change after {attempts} tries "
+            f"(prompt '{name}' wanted {'on' if on else 'off'}, base reports tones_pushes={after}, was {cur})")
 
 
 def stop_alarm(duration: float = 8.0) -> dict:

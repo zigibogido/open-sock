@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""cmd 3519 (HR/SpO2 alerts) must go out as the app's full 11-field payload: otherwise the packet
-is shorter than the subtype's claimed 368-byte ciphertext and the base silently drops it.
-Checks the server fill-in, the resulting packet length, and the dashboard page's setAlerts().
+"""cmd 3519 (HR/SpO2 alerts) goes out as the real app's full 11-field payload, in its order.
+Checks the server fill-in, that the packet has the app's captured size (368 bytes), and the
+dashboard page's setAlerts(). (Shape parity with the app, not a proven requirement: the base
+does not enforce the subtype length field for JSON commands.)
 Run: python3 tools/test_alerts_payload.py"""
 import http.client, json, os, re, shutil, subprocess, sys, threading
 from http.server import ThreadingHTTPServer
@@ -36,13 +37,13 @@ ok(list(payload) == sorted(payload), 'payload keys are in the app\'s alphabetica
 post(dict(eight, hr_warning_up_real=251)); ok(sent[-1][1]['hr_warning_up_real'] == 251, 'caller-supplied _real value is not overwritten')
 st, body = post({k: v for k, v in eight.items() if k != 'hr_warning_up'}); ok(st == 400 and b'missing' in body, 'missing required fields still rejected (400)')
 
-# the packet now matches the subtype's claimed length (368) for the wizard's 40-char account
+# the packet has the same size as the app's captured one (the subtype's length field, 368)
 pkt = ec.build_command_packet({'cmd': 3519, 'payload': payload}, 1)
 ct_len = len(pkt) - 24
 claimed = int.from_bytes(ec.COMMAND_SUBTYPES[3519][2:4], 'little')
-ok(ct_len == claimed == 368, f'ciphertext {ct_len} bytes == subtype-claimed {claimed}')
+ok(ct_len == claimed == 368, f'ciphertext {ct_len} bytes == the app\'s captured size {claimed}')
 short = ec.build_command_packet({'cmd': 3519, 'payload': eight}, 1)
-ok(len(short) - 24 != claimed, f'(the old 8-field payload was {len(short) - 24} bytes -> would be dropped)')
+ok(len(short) - 24 != claimed, f'(the old 8-field payload was {len(short) - 24} bytes)')
 
 # the dashboard page's real setAlerts() sends the _real fields
 if shutil.which('node'):
