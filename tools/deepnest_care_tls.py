@@ -17,7 +17,13 @@ import http.server, json, ssl, sys, time
 CERT, KEY = sys.argv[1], sys.argv[2]
 PORT = int(sys.argv[3]) if len(sys.argv) > 3 else 9443
 LOG = sys.argv[4] if len(sys.argv) > 4 else "care_tls.log"
-REPLY = json.dumps({"code": 0, "msg": "Succeed!", "data": {}}).encode()
+GENERIC = {"code": 0, "msg": "Succeed!", "data": {}}
+# Per-path replies. The hub daemon logs "remote timezone[%s]" right after
+# check_hub (firmware strings), so check_hub carries a time_zone. Key name is a
+# best guess from the daemon's string table; adjust after seeing the next call.
+PER_PATH = {
+    "/v2/hub/check_hub": {"code": 0, "msg": "Succeed!", "data": {"time_zone": "UTC0"}},
+}
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -33,12 +39,13 @@ class H(http.server.BaseHTTPRequestHandler):
         with open(LOG, "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} "
                     f"host={self.headers.get('Host')} bytes={n} keys={keys}\n")
+        reply = json.dumps(PER_PATH.get(self.path, GENERIC)).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json;charset=utf-8")
-        self.send_header("Content-Length", str(len(REPLY)))
+        self.send_header("Content-Length", str(len(reply)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(REPLY)
+        self.wfile.write(reply)
 
     do_GET = do_POST = do_PUT = _handle
 
