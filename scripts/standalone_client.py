@@ -23,10 +23,30 @@ if len(sys.argv) > 1:
 import os as _os
 
 
+_PERSISTED_KEYS = {"EUFY_AES_KEY": "aes_key", "EUFY_ACCOUNT_ID": "account_id"}
+
+
+def _persisted(name):
+    """Fall back to what the pairing wizard saved (same file eufy_client.py
+    reads), so `docker exec ... sock_pair.py` works without exporting the
+    key by hand. Env vars still win when set."""
+    field = _PERSISTED_KEYS.get(name)
+    if not field:
+        return ""
+    path = _os.environ.get("EUFY_CREDENTIALS_PATH", "/data/active_base.json")
+    try:
+        with open(path) as f:
+            return json.load(f).get(field) or ""
+    except (OSError, ValueError):
+        return ""
+
+
 def _env(name):
-    value = _os.environ.get(name)
+    value = _os.environ.get(name) or _persisted(name)
     if not value:
-        raise SystemExit(f"{name} is not set. Copy .env.example to .env, fill it in and export it.")
+        raise SystemExit(
+            f"{name} is not set and no pairing has been saved to the credentials file. "
+            "Pair a base with the setup wizard, or copy .env.example to .env, fill it in and export it.")
     return value
 
 
