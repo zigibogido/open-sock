@@ -9,6 +9,8 @@ That matches how the one-shot script already worked, avoids needing a
 background keepalive thread, and costs ~1-3s per API call, which is fine
 for a settings/telemetry UI.
 """
+import contextlib
+import fcntl
 import json
 import socket
 import time
@@ -143,6 +145,36 @@ def _try_extract_json(buf: bytearray):
     return None, buf  # incomplete
 
 
+# One fixed local UDP port (EUFY_LOCAL_PORT) is shared by the dashboard
+# sampler and by subprocess tools like sock_pair.py, so they take turns via
+# this file lock. In-process callers are already serialised by server.py's
+# threading lock; this covers the *other* processes in the container.
+LAN_LOCK_PATH = _os.environ.get('EUFY_LAN_LOCK', '/tmp/eufy_lan.lock')
+
+
+def _acquire_lan_lock(timeout: float = 120.0):
+    fd = open(LAN_LOCK_PATH, 'a')
+    deadline = time.time() + timeout
+    while True:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fd
+        except OSError:
+            if time.time() >= deadline:
+                fd.close()
+                raise EufyBaseError('timed out waiting for the LAN lock (another LAN client is running)')
+            time.sleep(0.2)
+
+
+@contextlib.contextmanager
+def lan_lock(timeout: float = 120.0):
+    fd = _acquire_lan_lock(timeout)
+    try:
+        yield
+    finally:
+        fd.close()  # closing releases the flock
+
+
 class EufyBaseSession:
     """One handshake + a short listen/write window, then close. Use as a
     context manager: `with EufyBaseSession() as sess: sess.collect(...)`."""
@@ -151,9 +183,14 @@ class EufyBaseSession:
         self.base_ip = base_ip
         self.sock = None
         self.base_addr = None
+        self._lock_fd = None
 
     def __enter__(self):
-        self.connect()
+        try:
+            self.connect()
+        except BaseException:
+            self.close()  # __exit__ doesn't run if __enter__ raises
+            raise
         return self
 
     def __exit__(self, *exc):
@@ -163,9 +200,13 @@ class EufyBaseSession:
         if self.sock is not None:
             self.sock.close()
             self.sock = None
+        if self._lock_fd is not None:
+            self._lock_fd.close()
+            self._lock_fd = None
 
     def connect(self):
         _require_credentials()
+        self._lock_fd = _acquire_lan_lock()
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
         self.sock = s

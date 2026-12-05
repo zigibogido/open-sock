@@ -25,6 +25,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import eufy_client  # noqa: E402  (for lan_lock)
+
 CLIENT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "standalone_client.py")
 
 
@@ -61,6 +64,13 @@ def find_socks(out: str) -> list:
 
 
 def main() -> None:
+    # Scan and bind must stay close together, so keep the dashboard sampler
+    # off the shared LAN port for the whole run.
+    with eufy_client.lan_lock():
+        _main()
+
+
+def _main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--index", type=int, default=0, help="which sock in the (rssi-sorted) scan list")
     ap.add_argument("--timeout", type=int, default=90, help="seconds allowed per client run")

@@ -142,7 +142,15 @@ def build_legacy_command_packet(cmd: int, value: int, msgid: int, channel: int =
 
 def main():
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '32109'))))
+    port = int(_os.environ.get('EUFY_LOCAL_PORT', '32109'))
+    for attempt in range(60):  # the dashboard sampler may hold the port briefly
+        try:
+            s.bind(('', port))
+            break
+        except OSError as e:
+            if e.errno != 98 or attempt == 59:
+                raise
+            time.sleep(0.5)
     local_port = s.getsockname()[1]
     print(f'[*] bound local port {local_port}')
 
