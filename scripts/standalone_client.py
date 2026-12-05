@@ -229,7 +229,10 @@ def main():
     # step 2: periodic AES-encrypted status packet (the one we previously sent
     # alone and got stuck). Real client increments the msgid byte each time.
     status_header = bytes.fromhex('f1d00024d1000000585a59484f0410000000010000010000')
-    status_block = bytes.fromhex('cdb666c3839198050621f9da7eceb80e')
+    # The capability flag encrypted under THIS base's key (see eufy_client.py's
+    # CAPABILITY_FLAG): the old replayed ciphertext only worked for the key it
+    # was captured under.
+    status_block = aes_ecb_encrypt(bytes.fromhex('ff000000010000000000000000000000'))
     for msgid in range(5):
         pkt = bytearray(status_header)
         pkt[7] = msgid  # msgid byte

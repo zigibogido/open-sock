@@ -102,6 +102,20 @@ def aes_ecb_encrypt(pt: bytes) -> bytes:
     return pure_aes.aes128_ecb_encrypt(pt, key.encode())
 
 
+# The 16-byte "capability/ready" flag the app sends as its first (and then
+# periodic) encrypted packet; docs/findings.md (cold-start handshake, step 4)
+# decrypts the captured block to exactly this. The old code replayed the
+# *ciphertext* from a capture, which is only valid under that one base's AES
+# key -- under any other key (e.g. a wizard-derived one) the base decrypts
+# garbage, never sees the flag, and falls back to a reduced mode (protocol-
+# findings.md, "Encryption": the base doesn't recognise a client's hello).
+CAPABILITY_FLAG = bytes.fromhex('ff000000010000000000000000000000')
+
+
+def capability_block() -> bytes:
+    return aes_ecb_encrypt(CAPABILITY_FLAG)
+
+
 def build_command_packet(cmd_obj: dict, msgid: int) -> bytes:
     """Build a channel-0 f1 d0 write packet. Field order is forced to match
     the real wire format exactly (account_id, cmd, mChannel, mValue3,
@@ -275,7 +289,7 @@ class EufyBaseSession:
         s = self.sock
         base_addr = self.base_addr
         status_header = bytes.fromhex('f1d00024d1000000585a59484f0410000000010000010000')
-        status_block = bytes.fromhex('cdb666c3839198050621f9da7eceb80e')
+        status_block = capability_block()
 
         s.settimeout(0.3)
         end = time.time() + duration
