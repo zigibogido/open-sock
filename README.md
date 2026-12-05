@@ -72,8 +72,9 @@ no manual key extraction is needed.
 Live sock telemetry (heart rate, SpO2, wear, battery, movement, sleep), history
 charts (1 h to 7 d), and controls for brightness, speaker volume (with the preview
 tone), working mode (standard or mute), heart-rate alert thresholds, base
-voice-prompt toggles and the movement threshold. Set `EUFY_MQTT_HOST` to publish
-telemetry to Home Assistant over MQTT discovery.
+voice-prompt toggles and the movement threshold. An experimental, untested MQTT
+bridge for Home Assistant exists (`EUFY_MQTT_HOST`; read-only sketch, see
+`scripts/ha/mqtt_bridge.py`).
 
 ## Configuration
 
@@ -89,7 +90,7 @@ All optional, set in `.env`:
 | `EUFY_CLOUD_PORT` / `EUFY_ENABLE_CLOUD` | `8080` / `1` | built-in stand-in for Eufy's cloud |
 | `EUFY_CLOUD_DOMAIN` | derived | address the wizard tells the base to call; set it if the base can't reach the address your browser used |
 | `EUFY_HISTORY_INTERVAL` | `90` | seconds between history samples |
-| `EUFY_MQTT_HOST` | unset | enable the Home Assistant bridge |
+| `EUFY_MQTT_HOST` | unset | enable the experimental Home Assistant bridge (untested sketch) |
 | `EUFY_AES_KEY`, `EUFY_ACCOUNT_ID` | wizard-derived | override the saved credentials (manual extraction, pinning a base) |
 
 The container has **no authentication** unless `EUFY_API_TOKEN` is set. Keep it on
