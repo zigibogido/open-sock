@@ -45,6 +45,7 @@ STUB_PATHS = {
     '/v2/hub/update_devs_info',
     '/v2/hub/upload_devs_params',
     '/v2/hub/upload_batch_devs_params',
+    '/v2/event/hub/upload_sensor_record',  # event upload, seen as a 404 after a sock add
 }
 
 
@@ -105,13 +106,22 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get('Content-Length', 0))
         raw = self.rfile.read(length) if length else b'{}'
+        bad_json = None
         try:
             body = json.loads(raw) if raw else {}
-        except Exception:
-            return self._send_json(400, {'code': 1, 'msg': 'invalid JSON'})
+        except Exception as e:
+            body, bad_json = {}, e
+            # Path/length/error only -- bodies carry serials and credentials.
+            sys.stderr.write(f'[{time.strftime("%H:%M:%S")}] non-JSON body on {self.path}: '
+                             f'{len(raw)} bytes, {type(e).__name__}: {e}\n')
 
+        # Stub paths only need an ack: the base's update_devs_info body is not
+        # valid JSON (live 2026-12-05, a 400 here left the sock's params out of
+        # the dump), so never reject those on a parse failure.
         if self.path in STUB_PATHS:
             return self._send_json(200, GENERIC_OK)
+        if bad_json is not None:
+            return self._send_json(400, {'code': 1, 'msg': 'invalid JSON'})
         if self.path == '/v2/hub/get_p2p_connectinfo':
             return self._send_json(200, handle_get_p2p_connectinfo(body))
         return self._send_json(404, {'code': 404, 'msg': 'unknown endpoint'})
