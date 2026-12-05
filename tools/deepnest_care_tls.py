@@ -46,11 +46,13 @@ class H(http.server.BaseHTTPRequestHandler):
             keys = sorted(req)
         except Exception:
             keys = ["<non-json>"]
+        fn = PER_PATH.get(self.path)
+        out = fn(req) if fn else GENERIC
+        reply = json.dumps(out).encode()
         with open(LOG, "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} "
-                    f"host={self.headers.get('Host')} bytes={n} keys={keys}\n")
-        fn = PER_PATH.get(self.path)
-        reply = json.dumps(fn(req) if fn else GENERIC).encode()
+                    f"host={self.headers.get('Host')} bytes={n} keys={keys} "
+                    f"-> reply code={out.get('code')} len={len(reply)}\n")
         self.send_response(200)
         self.send_header("Content-Type", "application/json;charset=utf-8")
         self.send_header("Content-Length", str(len(reply)))
