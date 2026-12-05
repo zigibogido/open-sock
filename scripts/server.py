@@ -188,7 +188,14 @@ class Handler(BaseHTTPRequestHandler):
                 missing = [k for k in required if k not in body]
                 if missing:
                     return self._send_json(400, {'ok': False, 'error': f'missing fields: {missing}'})
-                return self._run(lambda: eufy_client.write_setting(3519, body))
+                # The base only accepts the full 11-field payload (the app's, in
+                # alphabetical key order): the three "_real" fields mirror their
+                # warning values, and a shorter packet doesn't match the 368-byte
+                # subtype and is silently dropped. Fill them in for any caller.
+                for k in ('hr_warning_down', 'hr_warning_up', 'o2_warning_down'):
+                    body.setdefault(k + '_real', body[k])
+                payload = dict(sorted(body.items()))
+                return self._run(lambda: eufy_client.write_setting(3519, payload))
             if self.path == '/api/settings/mode':
                 payload = {'mode': int(body['mode'])}
                 return self._run(lambda: eufy_client.write_setting(3546, payload))

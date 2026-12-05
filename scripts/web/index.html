@@ -424,6 +424,11 @@ async function setAlerts() {
     hr_warning_down: g('hr_warning_down'), hr_warning_up: g('hr_warning_up'),
     hr_dangerous_down: g('hr_dangerous_down'), hr_dangerous_up: g('hr_dangerous_up'),
     o2_warning_down: g('o2_warning_down'), o2_dangerous_down: g('o2_dangerous_down'),
+    // The real app always sends these three "_real" copies; without them the
+    // packet is shorter than the command's subtype claims (368 bytes) and the
+    // base silently drops the write. They mirror the matching warning values.
+    hr_warning_down_real: g('hr_warning_down'), hr_warning_up_real: g('hr_warning_up'),
+    o2_warning_down_real: g('o2_warning_down'),
   };
   setStatus('alerts-status', 'sending… (~8s, retries a few times over a lossy link)', true);
   try {
