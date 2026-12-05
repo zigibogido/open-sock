@@ -30,6 +30,16 @@ function xorChecksum(bytes) {
   return x;
 }
 
+// Transport msg_ids are fixed message TYPES the device dispatches on, not a
+// counter. Same values as ble_pair_direct.py (proven live) -- a counter sent
+// serial/account/domain as 2/3/4, so ble_hub_bind never saw a valid msg 5.
+const MSG_WIFI_SCAN = 0;
+const MSG_WIFI = 1;
+const MSG_SERIAL = 3;
+const MSG_ACCOUNT = 4;
+const MSG_DOMAIN = 5;
+const MSG_APPKEY = 7;
+
 function frameMessage(payload, msgId) {
   const totalLen = 8 + payload.length + 1;
   const header = new Uint8Array([
@@ -97,13 +107,7 @@ class OldProductBleSession {
     this.iv = ivBytes;
     this.aesKey = null; // set to tempKey, then the final derived key
     this.appGenKey = null;
-    this._msgId = 0;
     this._tempKeyReady = sha256First16(this.iv).then((k) => { this.tempKey = k; });
-  }
-
-  nextMsgId() {
-    this._msgId = (this._msgId + 1) & 0xff;
-    return this._msgId;
   }
 
   // Plain PKCS5 over compact JSON, NO zero-align first -- confirmed live
@@ -145,7 +149,7 @@ class OldProductBleSession {
     await this._tempKeyReady;
     if (!this.appGenKey) this.genAppKey();
     const ct = await aesCbcEncrypt(this.appGenKey, this.iv, this.tempKey);
-    return frameMessage(ct, 7);
+    return frameMessage(ct, MSG_APPKEY);
   }
 
   // Reply plaintext is a bare ASCII hex string (the device's devkey), not
@@ -170,7 +174,7 @@ class OldProductBleSession {
       bssid: '', enable: 1, password: psk, rssi: -38,
       scanlist_num: -1, security, ssid,
     });
-    return frameMessage(payload, this.nextMsgId());
+    return frameMessage(payload, MSG_WIFI);
   }
 
   // Same "no zero-align" finding as encryptJson() -- msg_id 3 is PKCS5
@@ -180,17 +184,17 @@ class OldProductBleSession {
   async buildSerialFrame() {
     const raw = utf8(this.deviceSn);
     const ct = await aesCbcEncrypt(raw, this.iv, this.aesKey);
-    return frameMessage(ct, this.nextMsgId());
+    return frameMessage(ct, MSG_SERIAL);
   }
 
   async buildAccountFrame(account, countryCode) {
     const payload = await this.encryptJson({ account, sn: this.deviceSn, country_code: countryCode });
-    return frameMessage(payload, this.nextMsgId());
+    return frameMessage(payload, MSG_ACCOUNT);
   }
 
   async buildDomainFrame(asDomain, timeZone) {
     const payload = await this.encryptJson({ as_domain: asDomain, time_zone: timeZone });
-    return frameMessage(payload, this.nextMsgId());
+    return frameMessage(payload, MSG_DOMAIN);
   }
 }
 
@@ -287,7 +291,7 @@ async function scanWifi(handle, countryCode, { timeoutMs = 15000 } = {}) {
   // remaining guess inconsistent with everything else now fixed.
   const trigger = utf8(`${session.deviceSn},${countryCode}`);
   const ct = await aesCbcEncrypt(trigger, session.iv, session.aesKey);
-  await write(frameMessage(ct, session.nextMsgId()));
+  await write(frameMessage(ct, MSG_WIFI_SCAN));
 
   const results = [];
   const deadline = Date.now() + timeoutMs;
