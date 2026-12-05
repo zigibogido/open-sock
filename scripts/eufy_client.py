@@ -81,6 +81,10 @@ COMMAND_SUBTYPES = {
     3519: bytes.fromhex('46057001000001002c010000'),  # HR/SpO2 alert thresholds
     3527: bytes.fromhex('4605a000000001002c010000'),  # alarm stop
     3546: bytes.fromhex('46058000000001002c010000'),  # working mode (0=Standard, 1=Mute)
+    # preview tone after a volume change (DiDi.wav). standalone_client.py sends it
+    # with its DEFAULT_SUBTYPE (= 3515's); confirmed live 2026-12-03. The padded
+    # JSON is 144 bytes for 36-40 char accounts, matching that subtype's length.
+    1201: bytes.fromhex('460590000000010000010000'),
 }
 
 SUPPORTED_WRITE_COMMANDS = set(COMMAND_SUBTYPES)
@@ -100,6 +104,25 @@ def aes_ecb_decrypt(ct: bytes) -> bytes:
 def aes_ecb_encrypt(pt: bytes) -> bytes:
     key, _ = _current_credentials()
     return pure_aes.aes128_ecb_encrypt(pt, key.encode())
+
+
+def build_legacy_command_packet(cmd: int, value: int, msgid: int, channel: int = 255) -> bytes:
+    """Raw-binary "1200-range" command (e.g. 1235 speaker volume). Same layout as
+    standalone_client.build_legacy_command_packet (live-verified via set_volume.py):
+    the 12 bytes after the XZYH tag are <cmd u16 LE> <len(ct) u16 LE> 0000 0100
+    <channel> <encType=1> 0000; plaintext is uint32 LE value + the account string
+    zero-padded to 128 bytes, then to a 16-byte boundary. (JSON commands ride in
+    commandType 1350 instead.)"""
+    import struct
+    _, account_id = _current_credentials()
+    plain = struct.pack('<I', value) + account_id.encode().ljust(128, b'\x00')
+    plain += b'\x00' * ((-len(plain)) % 16)
+    ct = aes_ecb_encrypt(plain)
+    subtype = (struct.pack('<HH', cmd, len(ct)) + bytes.fromhex('00000100')
+               + bytes([channel, 1]) + b'\x00\x00')
+    sub = bytes.fromhex('585a5948') + subtype
+    body = bytes.fromhex('d100') + msgid.to_bytes(2, 'big') + sub + ct
+    return bytes.fromhex('f1d0') + len(body).to_bytes(2, 'big') + body
 
 
 # The 16-byte "capability/ready" flag the app sends as its first (and then
@@ -198,6 +221,11 @@ class EufyBaseSession:
         self.sock = None
         self.base_addr = None
         self._lock_fd = None
+        # Outgoing msgid counter, kept for the whole session: the base tracks it
+        # per channel and silently drops packets too far out of sequence, so a
+        # second collect() (e.g. volume write then preview tone) must continue
+        # counting, not restart at 0.
+        self._msgid = 0
 
     def __enter__(self):
         try:
@@ -294,7 +322,7 @@ class EufyBaseSession:
         s.settimeout(0.3)
         end = time.time() + duration
         next_status = time.time()
-        status_msgid = 0
+        status_msgid = self._msgid
         # The write is plain UDP with no per-packet ack/retry of its own
         # (unlike every other step in the handshake -- announce echoed 4x,
         # ping sent up to 10x, version hello sent 4x) -- a fire-and-forget
@@ -322,7 +350,11 @@ class EufyBaseSession:
             if write_cmd is not None and write_resends_left > 0 and time.time() >= write_at:
                 if cmd_pkt is None:
                     cmd_msgid = status_msgid % 65536
-                    cmd_pkt = build_command_packet(write_cmd, cmd_msgid)
+                    if 'legacy_value' in write_cmd:
+                        cmd_pkt = build_legacy_command_packet(
+                            write_cmd['cmd'], write_cmd['legacy_value'], cmd_msgid)
+                    else:
+                        cmd_pkt = build_command_packet(write_cmd, cmd_msgid)
                     status_msgid += 1
                 s.sendto(cmd_pkt, base_addr)
                 write_resends_left -= 1
@@ -375,6 +407,7 @@ class EufyBaseSession:
                                 or len(obj['params']) >= len(results['params']['params'])):
                             results['params'] = obj
 
+        self._msgid = status_msgid
         return results
 
 
