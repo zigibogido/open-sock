@@ -85,3 +85,17 @@ See `docs/findings.md` for the full handshake sequence, the AES key and how
 it was found, and the complete, continuously-updated investigation log this
 table is drawn from.
 
+
+## Handlers in the firmware that the app does not expose (untested)
+
+Found by decompiling the base's dispatcher (`docs/findings.md`, "Sock thresholds and the settings the app never shows"). None of these has been sent from this project; treat them with care, since some are developer/test features.
+
+| cmd | Payload | Effect (from the firmware) |
+|---|---|---|
+| 3516 | `tones_pushes` bit `0x08` | enables the movement voice prompt (`sock_moving.wav`) |
+| 3519 | `hr_advance_enable`, `oxy_advance_enable`, `hr_dangerous_up/down`, `o2_dangerous_down` | "advanced" mode flags and the danger limits; advanced off pins danger to 220/60 and SpO2 danger to 80 and judges against those only. `_real` keys are ignored |
+| 3521 | `{"wear_threshold": N}` | forwarded to the sock |
+| 3522 | `{"enable": 0\|1}` | raw ("origin") data mode on the sock |
+| 3545 | sleep sensitivity | forwarded to the sock |
+| 3547 | `{"pushes": N}` | prompt/push mask used in Mute mode |
+| 3548 | `{"enable": 0\|1}` | "force value" mode on the sock |

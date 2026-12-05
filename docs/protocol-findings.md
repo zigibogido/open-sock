@@ -204,12 +204,15 @@ Set bit = prompt on. Current `move_threshold` is param 3520.
 
 | Mask | Prompt | Status |
 |---|---|---|
-| 0x03 | Heart rate out of range (bits 0 and 1 change together, reason unknown) | verified live, both directions |
+| 0x03 | Heart rate out of range: `0x02` gates the one-off warning prompt, `0x01` the repeating danger alarm (firmware, 2026-12-05) | verified live, both directions |
 | 0x04 | Sock not worn correctly | verified live |
 | 0x10 | Sock low battery | verified live |
 | 0x20 | Sock disconnected | verified live |
 | 0x1400 | Always set, never changed; preserve | unknown |
-| 0x08, bits 6-9, 11 | Never changed | unknown |
+| 0x08 | **Movement prompt (`sock_moving.wav`)**: a real prompt with no toggle in the app (firmware, 2026-12-05; not yet tried live) | from firmware |
+| bits 6-9, 11 | Never changed | unknown |
+
+All voice prompts are suppressed in Mute working mode regardless of these bits (firmware). Mute mode has its own mask, cmd 3547 `{"pushes": N}` (param 3547).
 
 All off = 5120 (0x1400); all four on = 5175. Sending `tones_pushes: 0`
 turns every prompt off and clears the constant bits.

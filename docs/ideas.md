@@ -47,3 +47,11 @@ The only lead is the still-undecoded `rssi_list` message (BLE signal
 strength base↔sock, both directions) — needs a dedicated capture (toggle the
 sock off/on the base, watch what changes) before this has a real condition.
 
+
+## Hidden sock settings worth exposing (from the firmware, untested)
+
+None is in progress. In rough order of value and safety:
+1. A **movement prompt** toggle (`tones_pushes` bit `0x08`): same write path as the four existing toggles.
+2. **Advanced HR/SpO2 mode**: the two enable flags plus the danger limits, which the base honours but the app (this version) does not show. Note the clamp rules in `docs/findings.md`.
+3. The **Mute-mode prompt mask** (cmd 3547).
+Leave alone unless there is a reason: wear threshold, origin data, force value, sleep sensitivity (they change what the sock measures or reports), and the alarm-test flag.

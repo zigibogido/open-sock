@@ -85,7 +85,7 @@ Low = guess from value range. Name = resolved from a `CommandType.java` constant
 | 3543/44 | 0 | 0 | BBM SOCK CUR SLEEP END TIME (`APP_CMD_BBM_SOCK_CUR_SLEEP_END_TIME`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 | 3545/44 | 3 | 3 | BBM SOCK SLEEP SENSITIVITY (`APP_CMD_BBM_SOCK_SLEEP_SENSITIVITY`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 | 3546/255 | 0 | 0 | Working mode 0=Standard, 1=Mute | High | write verified via cmd 3546 |
-| 3547/44 | 35 | 20 (12 old snapshots) | Unknown, volatile | - | was 20 in every old snapshot; moved 20 -> 23 -> 55 -> 51 -> 35 between 20:33:43 and 20:34:45 on 2026-11-27, starting 21 s after the mute toggle, and stayed at 35 |
+| 3547/44 | 35 | 20 (12 old snapshots) | **Mute-mode prompt mask** (firmware: cmd 3547 `silent_mode_pushes_set`, same four-toggle bits; `0x37` = all on) | Medium | inferred from the firmware handler and the value pattern; was "Unknown, volatile" -- | was 20 in every old snapshot; moved 20 -> 23 -> 55 -> 51 -> 35 between 20:33:43 and 20:34:45 on 2026-11-27, starting 21 s after the mute toggle, and stayed at 35 |
 | 3548/44 | 0 | 0 | BBM SOCK SET FORCE VALUE ENABLE (`APP_CMD_BBM_SOCK_SET_FORCE_VALUE_ENABLE`) | Name | constant in all snapshots -- CommandType.java constant, not behaviorally verified |
 
 ## How to resolve the Unknown rows
