@@ -344,12 +344,14 @@ Most people don't need a second NIC or a dedicated access point for this. The co
 1. Put the base on your normal home LAN like any other device, and run the container (`network_mode: host`, as in the compose file above) on a machine on that same LAN.
 2. Allow the base's *reply* traffic through your firewall: it answers UDP from a different source port than the one you sent to, which a stateful firewall treats as an unsolicited inbound connection and drops. Allow UDP from the base's IP to `EUFY_LOCAL_PORT`. This is the one rule almost everyone hits — the same fix this project needed for itself (`sudo ufw allow from <base-ip>`).
 3. If `8420`/`8443` aren't reachable from wherever you're browsing from, open those too (e.g. `sudo ufw allow 8420/tcp`, `sudo ufw allow 8443/tcp`), scoped to your LAN.
-4. Open `https://<host>:8443/` from a phone or laptop with Bluetooth, physically near the base, and run through the pairing wizard (see "Self-hosted web UI" below). It self-mints a fake cloud identity and points the base at this container's own fake-cloud endpoint (`EUFY_CLOUD_PORT`, default `8080`) instead of Eufy's real servers — no manual AES-key extraction needed for a fresh base, **in principle** (see the status note right below — this hasn't been confirmed working end to end yet).
+4. Open `https://<host>:8443/` from a phone or laptop with Bluetooth, physically near the base, and run through the pairing wizard (see "Self-hosted web UI" below). It self-mints a fake cloud identity and points the base at this container's own fake-cloud endpoint (`EUFY_CLOUD_PORT`, default `8080`) instead of Eufy's real servers — no manual AES-key extraction needed for a fresh base (see the status note right below for what has been confirmed).
 5. That's the whole setup. The base will still make a handful of IP-level contacts to Eufy's real infrastructure regardless of `as_domain` (PPCS relay IPs, an NTP check, a UDP serial beacon — see "Does the base need the internet at all?" above); block those at your router only if you want full isolation, which is what the next section is for.
 
-**Status of the pairing wizard (2026-12-04): BLE handshake confirmed working live; full pairing not yet confirmed end to end.** The browser-side BLE handshake had two real wire-format bugs (now fixed) that live testing against a real base caught — see `docs/findings.md`'s "Self-host pairing wizard" entry for the full account. After both fixes, a live attempt got through the entire BLE sequence (wifi/serial/account/domain writes all acked, credentials correctly derived) but the base itself never announced success — it stalls partway through its own post-Wi-Fi-join network checks, before ever calling the fake-cloud endpoint. Root cause not yet found; parked, with next diagnostic steps written up in that findings.md entry for whoever picks it back up. Until this is resolved, `scripts/ble_pair_direct.py` has the only pairing sequence actually proven live (2026-12-02) — but it's currently a dev script wired to this project's own gitignored `work/secrets/` files, not something an end user can run as-is; turning it into a general CLI tool is on the table as the next step if the wizard isn't resumed instead (see the "is this UI worth it" discussion in session history).
+**Status of the pairing wizard (2026-12-05): confirmed working end to end on one base.** On an isolated network, a factory-reset T8351 was paired through the wizard (Wi-Fi scan, credentials, registration against the built-in fake cloud), a T8340 sock was added from the wizard's step 3, and the dashboard then loaded telemetry, settings and base volume (all confirmed live). The alert-threshold card was fixed afterwards and is not yet confirmed live. Getting there took several fixes, all recorded in `docs/findings.md`: fixed BLE message types, the specific answers the base needs from its first cloud calls, a capability hello computed from the base's own key, and the legacy volume write. This is one base, one sock and one firmware version, so a second base is the real test of the per-device parts (the derived identity and AES key). For a network with no internet access, see [`docs/isolated-network.md`](docs/isolated-network.md).
 
 ### Network-isolated setup (optional, advanced)
+
+**Full step-by-step recipe, with the exact services the base needs and the firewall layout, is in [`docs/isolated-network.md`](docs/isolated-network.md).** What follows is the summary.
 
 If you want the base fully dark — no contact with Eufy's infrastructure at all, not even the IP-level checks above — put it on its own access point or VLAN that a firewall mediates, rather than your normal LAN:
 
@@ -402,6 +404,16 @@ The container binds `0.0.0.0` by default (so host networking actually exposes it
   `cmd 3501` bind), no app involved.
 - `scripts/set_volume.py` — sets the base speaker volume (`cmd 1235`) and
   plays the preview tone (`cmd 1201`) at that level.
+- `docs/isolated-network.md` — the full recipe for running the base on a network
+  with no internet access: what the base asks for, the services and firewall
+  rules that answer it locally, and a troubleshooting table.
+- `tools/isolated/` — the small responders that recipe needs: `ntp_responder.py`
+  (the base's clock starts at 1970) and `ipecho_responder.py` (its public-IP
+  checks). `tools/deepnest_care_tls.py` answers the base's first HTTPS calls to
+  the vendor host during pairing or a factory reset.
+- `tools/test_*.py`, `tools/test_*.mjs` — offline tests (no base or browser
+  needed) for the wizard, the new endpoints, the volume and alert writes, the
+  capability hello and the responders. Run any of them directly.
 - `work/` — gitignored scratch space (decompiled app code, packet captures,
   device backups). Not part of this repo; mentioned so it doesn't come as a
   surprise if you're working from a clone of the working directory rather
