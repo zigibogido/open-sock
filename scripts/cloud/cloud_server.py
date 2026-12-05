@@ -33,6 +33,18 @@ STUB_PATHS = {
     '/v2/hub/cipher/generate',
     '/v2/hub/upload_hub_params',
     '/v2/hub/check_hub',
+    # Sock add (cmd 3501): the base POSTs bind_devs and treats anything but
+    # code 0 as failure, then rolls back with unbind_devs (a 404 here was the
+    # live "ready to add, then unable to add" -- 2026-12-05). zx_hub_bind_devs
+    # only needs HTTP 200 + a JSON `code`; it parses no `data`.
+    '/v2/hub/bind_devs',
+    '/v2/hub/unbind_devs',
+    # Upload-only device calls that follow a successful add; the base parses
+    # no data from these. (get_* device calls are NOT stubbed: they need real
+    # data -- add them from observed 404s once their replies are decompiled.)
+    '/v2/hub/update_devs_info',
+    '/v2/hub/upload_devs_params',
+    '/v2/hub/upload_batch_devs_params',
 }
 
 
