@@ -21,9 +21,18 @@ GENERIC = {"code": 0, "msg": "Succeed!", "data": {}}
 # Per-path replies. The hub daemon logs "remote timezone[%s]" right after
 # check_hub (firmware strings), so check_hub carries a time_zone. Key name is a
 # best guess from the daemon's string table; adjust after seeing the next call.
-PER_PATH = {
-    "/v2/hub/check_hub": {"code": 0, "msg": "Succeed!", "data": {"time_zone": "UTC0"}},
-}
+# The daemon also has an "account is NULL" failure string right after check_hub,
+# so the reply echoes the request's account back (never logged, only returned).
+def check_hub_reply(req):
+    acct = req.get("account")
+    data = {"time_zone": "UTC0"}
+    if acct:
+        data["account"] = acct
+        data["account_id"] = acct
+    return {"code": 0, "msg": "Succeed!", "data": data}
+
+
+PER_PATH = {"/v2/hub/check_hub": check_hub_reply}
 
 
 class H(http.server.BaseHTTPRequestHandler):
@@ -32,14 +41,17 @@ class H(http.server.BaseHTTPRequestHandler):
     def _handle(self):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b""
+        req = {}
         try:
-            keys = sorted(json.loads(raw)) if raw else []
+            req = json.loads(raw) if raw else {}
+            keys = sorted(req)
         except Exception:
             keys = ["<non-json>"]
         with open(LOG, "a") as f:
             f.write(f"{time.strftime('%H:%M:%S')} {self.command} {self.path} "
                     f"host={self.headers.get('Host')} bytes={n} keys={keys}\n")
-        reply = json.dumps(PER_PATH.get(self.path, GENERIC)).encode()
+        fn = PER_PATH.get(self.path)
+        reply = json.dumps(fn(req) if fn else GENERIC).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json;charset=utf-8")
         self.send_header("Content-Length", str(len(reply)))
