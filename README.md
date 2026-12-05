@@ -18,7 +18,8 @@ app uses.
 - **Fixed but not yet confirmed on hardware:** the heart-rate alert card.
 - **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`),
   EU region. A second base is the real test of the per-device parts (the derived
-  identity and AES key). Nothing else is in progress; what's left is testing.
+  identity and AES key). **Next:** final testing, a Home Assistant integration (the
+  MQTT bridge is only a sketch), and small web UI tidy-ups.
 - **You lose** the official app and cloud control for a base paired this way
   (its account is a random value the wizard makes up), plus OTA updates and the
   settings the app keeps in Eufy's cloud (device name, time format and similar).

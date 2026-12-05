@@ -1,5 +1,9 @@
 # Self-hosted replacement -- architecture plan (drafted 2026-12-04)
 
+> **Status (2026-12-05): built and working.** This is the original plan; the implementation differs in
+> places. For what exists and how to use it see `README.md`, for the no-internet setup
+> `docs/isolated-network.md`, and for the current handover the top of `docs/findings.md`.
+
 Not findings -- this is the forward-looking plan discussed with the user, kept
 separate from `docs/findings.md` so empirical results and design decisions
 don't get mixed. Supersede this file in place as the plan evolves; don't

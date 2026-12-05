@@ -302,3 +302,25 @@ test (`--scan`/handshake-only mode first) before trusting a real
 `--ssid`/`--psk` write.
 
 So the app's four base-alert toggles map onto the **same low bits already in `PROMPT_MASKS`** (hr=0x03, worn=0x04, battery=0x10, sock=0x20) — there is no separate "push" bit group for these four alerts. `set_prompt` now only exposes these four masks; `push_hr`/`push_worn`/`push_battery`/`push_sock` were removed from the code. What the 0x300/0x2000 upper bits (and the rest of the field) actually do is still unknown. See `work/base_alerts_poll.log` for the raw trace.
+
+## Update 2026-12-05: things the wizard-paired base taught us about the wire protocol
+
+- **The client's first/periodic encrypted packet must be built from the base's own key.** The 16-byte block after
+  the `XZYH` header in the keepalive is AES-128-ECB(base key, `ff 00 00 00 01 00 .. 00`), the capability flag
+  decrypted in the cold-start capture. Replaying a captured ciphertext only works for the key it was captured
+  under; with any other key the base never sees a valid hello and falls back to the reduced behaviour described
+  under "Encryption" (here: only the 37 base-scoped params, no sock rows). `eufy_client.capability_block()` computes it.
+- **Write packets carry a length-dependent subtype.** Bytes 2-3 of the 12-byte subtype are the ciphertext length
+  (little-endian); a packet whose real length differs is silently dropped. For cmd 3519 the length is 368, which
+  needs the three `_real` fields (11 fields); the 8-field form pads to 288. Check the length before blaming a value.
+- **The base replies from a different source port** than the one a client sent to, so a stateful firewall drops
+  the replies unless the client's local port is fixed and allowed. The base binds a session to the exact
+  (IP, port) pair from its handshake and tracks a per-channel msgid; a second `collect()` in the same session
+  must continue the msgid counter (the legacy volume write followed by the tone depends on it).
+- **The base re-pushes the same status objects continuously** (hundreds in two minutes), so repeated identical
+  `params` objects are normal; the full 77-row dump (with the sock's `dev_type 44` rows) only appears when the
+  hello is valid.
+- **BLE pairing** (see "Update 2026-11-30" above) has since been confirmed live, both with the CLI client and
+  through the browser wizard; the "not yet calibrated" caveat there is out of date. The transport message types are
+  fixed values (scan 0, Wi-Fi 1, serial 3, account 4, domain 5, appKey 7), not a counter.
+

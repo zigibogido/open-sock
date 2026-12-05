@@ -1,4 +1,98 @@
-# Resume here (2026-12-04 handover — self-host Docker stack built (main.py + fake-cloud + BLE pairing wizard + HA bridge); wizard's BLE handshake now works live after fixing two real wire-format bugs; PARKED with pairing still not completing end-to-end — base stalls after Wi-Fi join, never reaches the fake-cloud bind call; see "Self-host pairing wizard" entry below for the live-test evidence and open hypotheses)
+# Resume here -- handover, 2026-12-05
+
+**State: the self-hosted stack works end to end on one base.** Pairing through the wizard, adding the sock
+from the wizard's step 3, the dashboard (telemetry, history, settings, volume) and a fully isolated network
+all work on real hardware. Latest release: **`v0.2.0-rc19`** (image `ghcr.io/zigibogido/open-sock:0.2.0-rc19`;
+the image tag has no `v`). Branch `claude/eufy-app-reverse-engineer-bridge-hju3bx`. README is the user-facing
+doc; `docs/isolated-network.md` is the no-internet recipe; `docs/commands.md` the packet/command reference.
+
+## Next session (the user's list)
+1. **Final testing** of everything below that is not yet confirmed live.
+2. **Home Assistant integration.** `scripts/ha/mqtt_bridge.py` is a 59-line untested sketch (read-only, only
+   `rssi`/`battery`/`move`, and `battery` is almost certainly the wrong field name (the documented telemetry field
+   is `battery_vol`; never run live); no MQTT auth, no
+   availability, polls on its own instead of using the sampler). Plan: publish each reading the history sampler
+   already takes (no extra LAN sessions), sensors for hr/oxy/wear/charge/battery_vol/move/rssi, number/select
+   entities for brightness (1-11), volume (1-26) and working mode via command topics through the same lock and
+   write functions the dashboard uses, MQTT credentials, availability topic, offline tests with a fake MQTT
+   client. Leave alert-threshold writes read-only until confirmed on hardware. Alternative needing no code: HA
+   `rest` sensors against the existing API (slow: each call is a 1-25 s session).
+3. **Small web UI tidy-ups.** Candidates noticed, not scoped by the user: (a) the wizard page prints the derived
+   `aes_key` and `account_id` into its on-page log (screenshot risk); (b) the dashboard's settings cards fail
+   wholesale when the base sends a partial dump (`read_params` demands >= 77 rows). A tolerant read was designed
+   and tested then discarded at the user's request: accept a dump that repeats the same size (>= 30) across
+   attempts, flag it `partial`, keep rejecting varying sizes. Revisit only if it reappears; (c) bump the pinned
+   image tag in README and `compose.example.yml` with every release.
+
+## Confirmed live vs not (all on one T8351 + one T8340, fw main 2.1.2.5s_0.1, EU, isolated AP)
+| Item | Status | Fixed in |
+|---|---|---|
+| Wizard pairing (BLE, Wi-Fi scan, registration against the fake cloud) | confirmed | rc11, rc16 |
+| Add sock from wizard step 3 | confirmed ("Add_DEV_success") | rc13-rc16 |
+| Dashboard params/settings load (full 77-row dump) | confirmed | rc17 |
+| Base volume write + preview tone | confirmed | rc18 |
+| Heart-rate alert card (cmd 3519, now 11 fields) | **NOT confirmed** (only a manual 11-field write was seen to be processed) | rc19 |
+| A second base / sock / firmware | **never tried**; the license algorithm was verified on one real sample plus live on one base | - |
+| Home Assistant bridge | untested sketch | - |
+
+## Non-obvious things learned (each is recorded in detail further down; do not re-derive)
+- **The client's hello block must be computed from the base's current AES key.** The old code replayed a captured
+  ciphertext valid only for the original base's key; with the wizard-derived key the base never saw its
+  capability flag (`ff 00 00 00 01 ...`) and kept pushing only the 37 base-scoped params (no `dev_type 44` sock
+  rows). Fixed rc17 (`eufy_client.capability_block()`).
+- **BLE message types are fixed, not a counter:** scan 0, Wi-Fi 1, serial 3, account 4, domain 5, appKey 7. The
+  base acks any id, so the wrong ones looked fine (rc11/rc16).
+- **First cloud calls need specific answers.** Default host `care-app.eufylife.com:443` (the base does NOT
+  validate the cert): `unbind_hub_force` any ack; `check_hub` must be `code 20003` or a fresh base idles. After
+  `msg 5` it calls `as_domain` over plain HTTP: stub paths always ack (even non-JSON bodies); `check_hub` now `0`.
+  Sock add also needs `bind_devs`/`unbind_devs`/`update_devs_info`/`upload_devs_params`/`upload_sensor_record`.
+- **cmd 3519 only lands as the full 11-field payload** (adds `hr_warning_down_real`, `hr_warning_up_real`,
+  `o2_warning_down_real`): the subtype claims a 368-byte ciphertext, and the base silently drops a packet whose
+  length differs. 3515/3516/3546 match with the wizard's 40-char account.
+- **The base answers the LAN probe from a different source port**, so a firewalled host needs a fixed
+  `EUFY_LOCAL_PORT` (32109) and an allow rule. The dashboard sampler and `sock_pair.py` share it via a file lock.
+- **Volume is a legacy raw-int write (cmd 1235) plus a JSON cmd 1201 tone**; outgoing msgids must keep counting
+  within a session (the base drops out-of-sequence packets).
+- Repeated identical `params` objects are normal (the base re-pushes continuously); do not read them as a clue.
+- Ghidra recipe for the firmware (REA's provider rejects the MIPS ELF): see "check_hub reply decides whether
+  the base registers" below.
+
+## Working rules that bit us
+- **Pre-commit hook blocks serial-, MAC- and key-shaped strings, even in test fixtures** ("BLOCKED: device
+  identifier"). Use `TESTSERIAL000000`, `mac-token-aaaa`, `testkeynotreal01`. Never `--no-verify`.
+- **Chain commit, push and tag with `&&`, never `;`.** A `;` once published `v0.2.0-rc15` on the old commit
+  (stale image; the owner chose to leave that tag). Tagging a fix as the next `v0.2.0-rcN` is pre-approved;
+  deleting or moving tags, other repos, or non-rc tags still needs asking.
+- Secrets live only in `work/secrets/` (gitignored); refer to credentials, serials and MACs by file path.
+- Offline tests, no hardware needed: `for t in tools/test_*.py; do python3 $t; done; for t in tools/test_*.mjs; do node $t; done`
+  (7 suites: capability hello, sock API, volume, alerts, isolated responders, wizard scan, wizard sock UI).
+
+## The owner's rig (isolated "Deepnest" AP on a Debian VM)
+Base reserved at 10.10.10.10, AP/host 10.10.10.1 on `wlp2s0`; container uses host networking with
+`EUFY_LOCAL_PORT=32109` and `EUFY_CLOUD_DOMAIN=http://10.10.10.1:8080`. The firewall allowlists the base in the
+mangle chain (tcp 80/8080, udp 53/123/32109, DHCP) and drops every other new connection. **Permanent:** the ufw
+rule for udp 32109 from the base. **Pairing-only, remove when done:** the 443->9443 trio (mangle accept 443, nat
+REDIRECT 443->9443, ufw 9443) and the `tools/deepnest_care_tls.py` process; commands are in
+`docs/isolated-network.md`. Their stray logs and captures (`care_tls.log`, `s_server.log`, `/tmp/pair*.pcap`)
+contain the serial, `sec_code` and account in clear and should be deleted. The base is on the fake cloud with a
+random account; the official app no longer controls it.
+
+## Known loose ends (low priority)
+- `get_*` device endpoints (`get_dev_info`, `get_devs_params`, `get_hub_binding`, `check_device`) are deliberately
+  not stubbed; the base has not asked for them. If a 404 shows up in the container log, decompile the caller
+  before inventing a reply.
+- `update_devs_info` carries raw bytes (not valid UTF-8); we ack it. Its content is unexplained.
+- Code docstrings in `cloud_server.py`, `registry.py`, `setup_server.py` and `ha/mqtt_bridge.py` still say
+  "SKETCH"; the first three are proven live. Left alone to avoid a no-op image release.
+- Unverified guesses still in the code: the `|` suffix in the wizard's POSIX time-zone field
+  (`tz_posix.py`), and the country code taken from the browser locale.
+- Transient `no pong` after back-to-back sessions (the base keeps a session for a while); retry succeeds.
+
+---
+
+## Earlier handovers (superseded; kept as history)
+
+### (superseded) 2026-12-04 handover — self-host Docker stack built (main.py + fake-cloud + BLE pairing wizard + HA bridge); wizard's BLE handshake now works live after fixing two real wire-format bugs; PARKED with pairing still not completing end-to-end — base stalls after Wi-Fi join, never reaches the fake-cloud bind call; see "Self-host pairing wizard" entry below for the live-test evidence and open hypotheses
 
 **Self-host pairing wizard: two real BLE wire-format bugs found and fixed via live testing; third issue (post-Wi-Fi-join stall) still open, parked (2026-12-04).**
 
