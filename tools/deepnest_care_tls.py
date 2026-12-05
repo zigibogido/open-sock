@@ -21,15 +21,14 @@ GENERIC = {"code": 0, "msg": "Succeed!", "data": {}}
 # Per-path replies. The hub daemon logs "remote timezone[%s]" right after
 # check_hub (firmware strings), so check_hub carries a time_zone. Key name is a
 # best guess from the daemon's string table; adjust after seeing the next call.
-# The daemon also has an "account is NULL" failure string right after check_hub,
-# so the reply echoes the request's account back (never logged, only returned).
+# Decompiled zx_net_detection / zx_get_hub_bind_status (hub_daemon.elf): after
+# check_hub the base branches on the reply's "code":
+#   20003 (0x4e23) AS_HTTP_HUB_NO_BIND -> calls get_p2p_connectinfo (registration)
+#   0                                   -> only sets the time zone, then idles
+#   20020 (0x4e34)                      -> backup-param check
+# A factory-reset hub must therefore be told "not bound" (20003).
 def check_hub_reply(req):
-    acct = req.get("account")
-    data = {"time_zone": "UTC0"}
-    if acct:
-        data["account"] = acct
-        data["account_id"] = acct
-    return {"code": 0, "msg": "Succeed!", "data": data}
+    return {"code": 20003, "msg": "hub not bound", "data": {}}
 
 
 PER_PATH = {"/v2/hub/check_hub": check_hub_reply}
