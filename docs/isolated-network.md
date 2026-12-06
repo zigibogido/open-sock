@@ -304,3 +304,47 @@ They do not reproduce what Eufy's servers return. To reuse them you need:
 
 If the host is not the base's gateway, the DNS override and the redirects have to be
 done on whatever device is, so the scripts will not apply unchanged.
+
+## 11. Alternative: a router does the isolation (not tested)
+
+Instead of the host being the AP, the base joins a network run by a router you control
+(OpenWrt, pfSense/OPNsense, a UniFi-style VLAN, or any router that can do the three jobs
+below). The host just runs the container and the responders.
+
+**The router must:**
+1. Give the base a fixed lease (`BASE`) and hand out DNS that answers `A` for **every**
+   name the base asks for with the HOST's address (section 2: wildcard to the host).
+   On OpenWrt/dnsmasq this is one line scoped to the base's tag or VLAN:
+   `address=/#/<HOST_IP>` (a per-VLAN dnsmasq instance, or `dhcp-host=...,set:base`
+   with `--address` rules, is the usual way to keep it from affecting other clients).
+2. Allow the base to reach **only** the HOST on the ports in section 4 (tcp 80, 443 while
+   pairing, 8080; udp 53 if DNS is not on the router, 123, 32109) and drop everything
+   else from it, including IPv6. The hardcoded beacon to `3.141.175.104:8006` needs no
+   answer; it just must not leave.
+3. Optionally redirect any DNS (udp/tcp 53) the base sends elsewhere to the router's
+   resolver, in case it ignores the DHCP-supplied server. This was not measured; the
+   reference rig only ever saw it use the DHCP one.
+
+**The host then only needs** the redirects and responders. Because the wildcard DNS
+sends the base to the host's own address, `nat REDIRECT` (80→8099, 443→9443) works the
+same on a host that is not the gateway. Check each of these:
+- Run `pair-setup.sh` and `rig.sh` with `AP` set to the host's LAN interface and `BASE` to
+  the base's address. **Do not use `rig.sh up` there**: its final mangle `DROP` matches the
+  whole interface, not just `BASE`, and would block your other LAN clients. Use only
+  the `nat`/`ufw` rules, or add `-s $BASE` to that DROP (and drop the router's role in
+  step 2 only if the host is the only enforcement).
+- Allow the base's ports in the host firewall (section 4, "Host INPUT policy").
+- Set `HOST_IP` and the DNS name `EUFY_CLOUD_DOMAIN` to what the router hands out.
+- Send LAN control (UDP 32108/32109) between the dashboard host and the base; a VLAN
+  needs a rule allowing the host to reach the base too, not only the reverse.
+
+**OpenWrt:** fits well. dnsmasq does DHCP and the wildcard, firewall4 does the
+per-device drop, and a DNAT or `redirect` rule can send port 53 to itself.
+
+**Pi-hole on the router, or on a separate box:** solves step 1 only. Pi-hole is a DNS
+server; it cannot block traffic, so the router still has to do step 2, and the base must
+be told to use Pi-hole's address as its DNS (DHCP option 6 for that lease). A wildcard
+needs a custom dnsmasq line (`address=/#/<HOST_IP>` in Pi-hole's dnsmasq config), which
+applies to *every* client of that Pi-hole unless you scope it with a group or a second
+Pi-hole instance. With a Pi-hole shared by the whole home network, do not add the
+wildcard there: give the base its own DNS server (the host's dnsmasq) instead.
