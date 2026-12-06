@@ -37,6 +37,9 @@ t = threading.Thread(target=listen, daemon=True); t.start()
 def fake_connect(self):
     self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); self.sock.bind(('127.0.0.1', 0)); self.base_addr = base.getsockname()
 ec.EufyBaseSession.connect = fake_connect
+# this loopback base never replies with a dump, so skip the readback check here (it is covered
+# in tools/test_write_retry.py); this test is about the packets on the wire
+ec._write_verified = lambda sess, wc, expect, **k: sess.collect(duration=2.5, write_cmd=wc)
 res = ec.write_volume(15, play_tone=True, duration=2.5)
 time.sleep(0.5)
 ok(res['sent'] == {'cmd': 1235, 'legacy_value': 15}, 'write_volume returns instead of raising "no known subtype"')

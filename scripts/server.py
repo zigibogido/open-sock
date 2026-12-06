@@ -151,19 +151,21 @@ class Handler(BaseHTTPRequestHandler):
                     'brightness': int(body['brightness']),
                     'brightness_auto': int(body.get('brightness_auto', 0)),
                 }
-                return self._run(lambda: eufy_client.write_setting(3515, payload))
+                return self._run(lambda: eufy_client.write_setting(3515, payload, expect={3515: payload['brightness']}))
             if self.path == '/api/settings/movement':
                 thr = int(body['move_threshold'])
                 if 'tones_pushes' in body:
                     tones = int(body['tones_pushes'])
                     return self._run(lambda: eufy_client.write_setting(
-                        3516, {'move_threshold': thr, 'tones_pushes': tones}))
+                        3516, {'move_threshold': thr, 'tones_pushes': tones},
+                        expect={3520: thr, 3516: tones}))
 
                 def _write_keep_prompts():
                     # tones_pushes is the voice-prompt bitmask: preserve current value
                     cur = int(eufy_client._param_map(eufy_client.read_params())[3516])
                     return eufy_client.write_setting(
-                        3516, {'move_threshold': thr, 'tones_pushes': cur})
+                        3516, {'move_threshold': thr, 'tones_pushes': cur},
+                        expect={3520: thr, 3516: cur})
                 return self._run(_write_keep_prompts)
             if self.path == '/api/settings/prompts':
                 name = body.get('prompt')
@@ -198,7 +200,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self._run(lambda: eufy_client.write_setting(3519, payload))
             if self.path == '/api/settings/mode':
                 payload = {'mode': int(body['mode'])}
-                return self._run(lambda: eufy_client.write_setting(3546, payload))
+                return self._run(lambda: eufy_client.write_setting(3546, payload, expect={3546: payload['mode']}))
             return self._send_json(404, {'ok': False, 'error': 'unknown endpoint'})
         except (KeyError, ValueError) as e:
             return self._send_json(400, {'ok': False, 'error': f'bad request body: {e}'})

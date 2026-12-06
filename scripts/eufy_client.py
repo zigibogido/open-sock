@@ -186,6 +186,8 @@ def _try_extract_json(buf: bytearray):
 # sampler and by subprocess tools like sock_pair.py, so they take turns via
 # this file lock. In-process callers are already serialised by server.py's
 # threading lock; this covers the *other* processes in the container.
+CONNECT_ATTEMPTS = 4          # session opens tried when the base sends no pong
+CONNECT_RETRY_DELAY = 3.0     # seconds between them
 LAN_LOCK_PATH = _os.environ.get('EUFY_LAN_LOCK', '/tmp/eufy_lan.lock')
 
 
@@ -228,12 +230,22 @@ class EufyBaseSession:
         self._msgid = 0
 
     def __enter__(self):
-        try:
-            self.connect()
-        except BaseException:
-            self.close()  # __exit__ doesn't run if __enter__ raises
-            raise
-        return self
+        # The base keeps the previous session for several seconds: a new one opened
+        # 0-3 s after another closes gets no pong, 8 s later it is fine (live gap test,
+        # 2026-12-06). A UI write queued behind the history sampler hits exactly that,
+        # so retry a missing pong instead of failing the click.
+        for attempt in range(CONNECT_ATTEMPTS):
+            try:
+                self.connect()
+                return self
+            except EufyBaseError as e:
+                self.close()
+                if 'no pong' not in str(e) or attempt == CONNECT_ATTEMPTS - 1:
+                    raise
+                time.sleep(CONNECT_RETRY_DELAY)
+            except BaseException:
+                self.close()  # __exit__ doesn't run if __enter__ raises
+                raise
 
     def __exit__(self, *exc):
         self.close()
@@ -443,15 +455,45 @@ def read_params(duration: float = 10.0, attempts: int = 4) -> dict:
     raise EufyBaseError(last)
 
 
-def write_setting(cmd: int, payload: dict, duration: float = 8.0) -> dict:
+def _write_verified(sess, write_cmd: dict, expect: dict, attempts: int = 3, duration: float = 6.0) -> dict:
+    """Send `write_cmd` in an open session and check the base's own readback.
+
+    `expect` maps param_type -> wanted value. The base acks the packet, not the applied
+    value, and a write sent right after another session can be ignored, so the (absolute,
+    hence idempotent) write is repeated, with fresh msgids, until every expected param
+    reads back or `attempts` windows have passed. Returns the last collect() result."""
+    want = {int(k): str(v) for k, v in expect.items()}
+    seen = {}
+    for _ in range(attempts):
+        res = sess.collect(duration=duration, write_cmd=write_cmd)
+        d = res['params']
+        m = _param_map(d) if d and all('param_type' in p for p in d['params']) else {}
+        if not all(k in m for k in want):   # partial dump in that window: ask again, same session
+            try:
+                m = _session_dump(sess, attempts=1, need=tuple(want))
+            except EufyBaseError:
+                continue
+        seen = {k: str(m[k]) for k in want}
+        if seen == want:
+            return res
+    raise EufyBaseError(
+        f"the base did not apply cmd {write_cmd['cmd']} after {attempts} tries "
+        f"(wanted {want}, base reports {seen or 'nothing'})")
+
+
+def write_setting(cmd: int, payload: dict, duration: float = 8.0, expect: dict = None) -> dict:
     """Send a write command and listen for a bit afterward so the caller
     can read back the new state (bulk dump / telemetry) to confirm it
     actually took effect, per the project's own stated best practice:
-    the base acks the packet, not necessarily the applied value. Returns
-    a trimmed summary, not the raw capture window (which repeats the same
-    few objects many times as the base keeps re-pushing)."""
+    the base acks the packet, not necessarily the applied value. With `expect`
+    ({param_type: value}) the readback is checked and the write retried in the
+    same session (see _write_verified). Returns a trimmed summary, not the raw
+    capture window (which repeats the same few objects many times)."""
     with EufyBaseSession() as sess:
-        res = sess.collect(duration=duration, write_cmd={'cmd': cmd, 'payload': payload})
+        if expect:
+            res = _write_verified(sess, {'cmd': cmd, 'payload': payload}, expect)
+        else:
+            res = sess.collect(duration=duration, write_cmd={'cmd': cmd, 'payload': payload})
     return {
         'sent': {'cmd': cmd, 'payload': payload},
         'telemetry': res['telemetry'],
@@ -550,8 +592,7 @@ def write_volume(volume: int, play_tone: bool = True, duration: float = 8.0) -> 
     if not 1 <= volume <= 26:
         raise ValueError('volume must be 1-26')
     with EufyBaseSession() as sess:
-        res = sess.collect(duration=duration,
-                           write_cmd={'cmd': 1235, 'legacy_value': volume})
+        res = _write_verified(sess, {'cmd': 1235, 'legacy_value': volume}, {1235: volume})
         if play_tone:
             sess.collect(duration=2.0,
                          write_cmd={'cmd': 1201, 'payload': {'time_out': 2, 'user_name': ''}})
