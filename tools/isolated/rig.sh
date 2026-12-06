@@ -5,6 +5,9 @@
 #   rig.sh status      what is configured / listening / answering (read-only)
 #   rig.sh up          baseline firewall for the base (idempotent; also run at boot by
 #                      open-sock-firewall.service)
+#   responders [stop] no isolation: run the IP-echo (:80), NTP (:123) and care-app (:443)
+#                      responders directly on HOST_IP, for when Eufy's servers are gone but the
+#                      base may stay on a normal network (docs/isolated-network.md section 12)
 #   (pairing mode is separate: pair-setup.sh / pair-teardown.sh)
 #
 # Settings: environment, /etc/open-sock-isolated.env or tools/isolated/rig.env (see rig.env.example):
@@ -64,7 +67,48 @@ cmd_status() {
   ufw status 2>/dev/null | grep -E "$TLS_PORT" || echo "(no ufw rule for $TLS_PORT)"
 }
 
+STATE=${STATE:-/var/lib/open-sock-isolated}; RUN_DIR=${RUN:-/run/open-sock-isolated}
+# start one background responder unless its pid file points at a live process; $1=name, rest=command
+start_bg() { local name=$1; shift
+  if [ -f "$RUN_DIR/$name.pid" ] && kill -0 "$(cat "$RUN_DIR/$name.pid")" 2>/dev/null; then echo "ok      $name already running"; return; fi
+  echo "start   $name"
+  if [ "${DRY_RUN:-0}" = 1 ]; then echo "+ $*"; return; fi
+  nohup "$@" >/dev/null 2>&1 & echo $! > "$RUN_DIR/$name.pid"; }
+cmd_responders() {
+  [ "${DRY_RUN:-0}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "run as root (ports 80/123/443)" >&2; exit 1; }
+  if [ "${DRY_RUN:-0}" != 1 ]; then   # fail early if something else already owns a port
+    for p in 80 443; do ss -ltn "sport = :$p" | grep -q LISTEN && ! [ -f "$RUN_DIR/$([ $p = 80 ] && echo ipecho || echo care_tls).pid" ] \
+      && { echo "FAIL tcp :$p is already in use; stop it or use the redirect approach (pair-setup.sh)" >&2; exit 1; }; done
+  fi
+  run install -d -m 700 "$STATE" "$RUN_DIR"
+  if [ ! -f "$STATE/care.pem" ]; then
+    echo "making a throwaway certificate in $STATE"
+    run openssl req -x509 -newkey rsa:2048 -nodes -keyout "$STATE/care.key" -out "$STATE/care.pem" -days 365 \
+      -subj "/CN=care-app.eufylife.com" -addext "subjectAltName=DNS:care-app.eufylife.com" 2>/dev/null
+  fi
+  start_bg ipecho   python3 "$HERE/ipecho_responder.py" --bind "$HOST_IP" --port 80
+  start_bg ntp      python3 "$HERE/ntp_responder.py" --bind "$HOST_IP"
+  start_bg care_tls python3 "$HERE/../deepnest_care_tls.py" "$STATE/care.pem" "$STATE/care.key" 443 "$RUN_DIR/care_tls.log"
+  if [ "${DRY_RUN:-0}" != 1 ]; then sleep 1
+    ss -ltn | grep -q "$HOST_IP:80 " && echo "OK   :80 ip-echo" || echo "FAIL :80 not listening"
+    ss -ltn | grep -q ":443 " && echo "OK   :443 care-app" || echo "FAIL :443 not listening"
+    ss -lun | grep -q ":123 " && echo "OK   :123 ntp" || echo "FAIL :123 not listening"
+  fi
+  echo; echo "Now point the base's DNS at $HOST_IP for these names (router, Pi-hole or dnsmasq):"
+  echo "  care-app.eufylife.com  and, for the IP check and NTP, every name in section 2 of docs/isolated-network.md"
+  echo "  (or a wildcard for the base alone). The fake cloud (:$CLOUD_PORT) is the open-sock container."
+  echo "Stop with:  sudo $0 responders stop"
+}
+cmd_responders_stop() {
+  for n in ipecho ntp care_tls; do f="$RUN_DIR/$n.pid"
+    if [ -f "$f" ] && kill -0 "$(cat "$f")" 2>/dev/null && tr '\0' ' ' < "/proc/$(cat "$f")/cmdline" | grep -q -E 'responder|care_tls'; then
+      echo "stop    $n"; run kill "$(cat "$f")"; else echo "ok      $n not running"; fi
+    run rm -f "$f"; done
+  run rm -f "$RUN_DIR/care_tls.log"; run rm -rf "$STATE"; echo "deleted the responder log and certificate"
+}
+
 case "${1:-}" in
-  status) cmd_status;; up) cmd_up;; 
-  *) sed -n '2,15p' "$0"; exit 2;;
+  status) cmd_status;; up) cmd_up;;
+  responders) if [ "${2:-}" = stop ]; then cmd_responders_stop; else cmd_responders; fi;;
+  *) sed -n '2,18p' "$0"; exit 2;;
 esac

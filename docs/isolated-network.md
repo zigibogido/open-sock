@@ -348,3 +348,38 @@ needs a custom dnsmasq line (`address=/#/<HOST_IP>` in Pi-hole's dnsmasq config)
 applies to *every* client of that Pi-hole unless you scope it with a group or a second
 Pi-hole instance. With a Pi-hole shared by the whole home network, do not add the
 wildcard there: give the base its own DNS server (the host's dnsmasq) instead.
+
+## 12. If Eufy's servers are gone: responders only, no isolation
+
+Pairing and running never need Eufy's servers once the fake cloud is in place. What the base
+still does on its own is a few startup checks (section 2): the IP check on port 80, `check_hub` on
+`care-app.eufylife.com:443`, and NTP. If the real hosts are down or unreachable, the base
+stalls at `check_hub`. The fix is to answer those three yourself. The firewall allowlist and final
+drop of section 4 are **not** needed for this; they only exist to keep the base offline.
+
+Steps:
+1. Run the container as usual (fake cloud on 8080, wizard, dashboard).
+2. On the host, start the three responders on their real ports (needs root, and ports 80/443/123 free):
+   ```bash
+   sudo tools/isolated/rig.sh responders         # HOST_IP from rig.env; DRY_RUN=1 to preview
+   sudo tools/isolated/rig.sh responders stop    # stops them, deletes the log and certificate
+   ```
+3. Make the base's DNS answer your host for the names it asks for. Any resolver works here
+   (router, OpenWrt, Pi-hole, dnsmasq), because nothing has to be blocked. Pi-hole's "Local DNS
+   records" can hold them.
+   - `care-app.eufylife.com` is required.
+   - The IP-check names (`ident.me`, `icanhazip.com`, `ipecho.net`, `whatismyip.akamai.com`,
+     `tnx.nl`, `myip.dnsomatic.com`) and the NTP names (`time.windows.com`, `pool.ntp.org`,
+     `time4.google.com`, ...) rotate, and the list is not known to be complete. If the base stalls
+     on a name you missed, use a wildcard for the base alone (section 11), or take the names from a DNS log.
+4. Pair with the wizard as normal. After `msg 5` the base talks to your fake cloud on 8080 only,
+   so the responders matter only at boot and when pairing.
+
+Notes:
+- If the real servers are still up, this also works as a way to stop the base calling them for
+  those three checks, but it does not stop the hardcoded UDP beacon (`3.141.175.104:8006`) or
+  the PPCS relay traffic (UDP 32100). Those fail harmlessly if the servers are gone; if they are
+  up, only the isolation in section 4 stops them.
+- The care-app responder always answers "not bound" (20003). That is right for pairing; after
+  pairing the base asks your fake cloud instead.
+- Not tested on a rig that is not the reference one.
