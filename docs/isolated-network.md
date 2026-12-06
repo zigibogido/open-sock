@@ -283,3 +283,24 @@ always-on responders and re-apply the firewall at boot: copy them to `/etc/syste
 `REPO` and `HOST_IP` in `/etc/open-sock-isolated.env`, `systemctl enable --now` them. They run as
 a dynamic user, so the checkout they point at must be outside `/home`. Stop any copy of those
 responders you started by hand first.
+
+## 10. Replicating this on your own network
+
+The scripts are tested on one rig. They give the base the startup answers it needs to
+pair and run offline (`check_hub` code 20003, IP echo, NTP, the local cloud on 8080).
+They do not reproduce what Eufy's servers return. To reuse them you need:
+
+- [ ] A Linux host with `iptables` (and optionally `ufw`), running as root for the scripts.
+- [ ] The base on a network the host routes or bridges. The reference rig uses the host's
+      own Wi-Fi interface as the AP, so the host is the base's gateway.
+- [ ] A fixed address for the base (DHCP reservation or static). Set `BASE` to it.
+- [ ] Name resolution for the base that sends the cloud hostnames to the host:
+      `care-app.eufylife.com` and your `EUFY_CLOUD_DOMAIN`. The AP's DNS (dnsmasq) must do this.
+- [ ] `AP` (interface the base is on) and `HOST_IP` (host address on it) set in `rig.env`.
+- [ ] Ports reachable from the base only: 80 (to 8099), 443 (to 9443, pairing only),
+      123/udp, 8080, and 32109/udp for LAN control.
+- [ ] A final DROP of everything else new from the base, so it stays offline.
+- [ ] A phone or laptop with Chrome or Edge near the base for the Bluetooth step.
+
+If the host is not the base's gateway, the DNS override and the redirects have to be
+done on whatever device is, so the scripts will not apply unchanged.
