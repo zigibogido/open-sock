@@ -1,0 +1,10 @@
+[Unit]
+Description=open-sock isolated rig: baseline firewall for the base (idempotent)
+After=network.target hostapd.service ufw.service docker.service
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=/etc/open-sock-isolated.env
+ExecStart=${REPO}/tools/isolated/rig.sh up
+[Install]
+WantedBy=multi-user.target

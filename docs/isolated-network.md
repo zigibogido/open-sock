@@ -258,3 +258,21 @@ docker logs open-sock --since 10m 2>&1 | grep -E ' (400|404) |non-JSON'   # shou
 - Everything above is verified on a single base, sock and firmware. Other firmware
   may validate more; a second base is the real test of the per-device parts (the
   derived DID, license and AES key).
+
+## 9. Helper script and systemd units (so nothing is lost on reboot)
+
+`tools/isolated/rig.sh` plus the units in `tools/isolated/systemd/` replace the typed-by-hand
+commands above. Copy `tools/isolated/open-sock-isolated.env.example` to
+`/etc/open-sock-isolated.env` and edit it, copy the four `*.service` files to `/etc/systemd/system/`, then:
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now open-sock-ipecho open-sock-ntp open-sock-firewall   # always on
+sudo tools/isolated/rig.sh status          # read-only check of rules, listeners and answers
+sudo tools/isolated/rig.sh pair-on         # before pairing or a factory reset
+sudo tools/isolated/rig.sh pair-off        # afterwards (then delete /var/log/open-sock-isolated/care_tls.log)
+```
+`pair-on` adds the three port-443 rules, the ufw allow for tcp 9443 and starts
+`open-sock-care-tls` (never `enable` that unit). All firewall steps are idempotent, and
+`DRY_RUN=1` prints what would run. A re-pairing that stalls with a REDIRECT 443->9443 rule
+but nothing listening on 9443 (or no ufw rule for it) is the usual symptom of skipping this.
+

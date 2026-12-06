@@ -1,0 +1,11 @@
+[Unit]
+Description=open-sock isolated rig: fake public-IP echo (port 80 from the base is redirected here)
+After=network.target hostapd.service
+[Service]
+EnvironmentFile=/etc/open-sock-isolated.env
+ExecStart=/usr/bin/python3 ${REPO}/tools/isolated/ipecho_responder.py --bind ${HOST_IP} --port 8099
+DynamicUser=yes
+Restart=always
+RestartSec=3
+[Install]
+WantedBy=multi-user.target
