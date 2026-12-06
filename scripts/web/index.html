@@ -46,6 +46,28 @@
   .status { font-size: 0.82rem; margin-top: 6px; min-height: 1.2em; }
   .status.ok { color: var(--ok); }
   .status.err { color: var(--err); }
+  /* Busy overlay: shown while a write is being sent and confirmed (up to ~25 s with retries). */
+  #busy-overlay {
+    position: fixed; inset: 0; z-index: 100; display: none;
+    align-items: center; justify-content: center; padding: 16px;
+    background: rgba(15, 17, 21, 0.55);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+  }
+  #busy-overlay.show { display: flex; }
+  #busy-overlay .busy-box {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 22px 28px; text-align: center; max-width: 320px;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  }
+  #busy-overlay .spinner {
+    width: 34px; height: 34px; margin: 0 auto 12px; border-radius: 50%;
+    border: 3px solid var(--border); border-top-color: var(--accent);
+    animation: busy-spin 0.9s linear infinite;
+  }
+  #busy-overlay .busy-title { font-size: 1rem; font-weight: 600; }
+  #busy-overlay .busy-sub { font-size: 0.82rem; color: var(--muted); margin-top: 4px; }
+  @keyframes busy-spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #busy-overlay .spinner { animation-duration: 3s; } }
   .telem-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
   .telem-item { background: #0c0e12; border-radius: 6px; padding: 8px; }
   .telem-item .k { font-size: 0.72rem; color: var(--muted); }
@@ -312,12 +334,32 @@
 <script>
 const AUTH_TOKEN = localStorage.getItem('eufy_api_token') || '';
 
+// Busy overlay for writes: blurs the page, blocks clicks and keyboard focus until the base has
+// confirmed (or the request failed). Counted, so overlapping writes keep it up until all finish.
+let busyCount = 0;
+function setBusy(on) {
+  busyCount = Math.max(0, busyCount + (on ? 1 : -1));
+  const show = busyCount > 0;
+  const overlay = document.getElementById('busy-overlay');
+  overlay.classList.toggle('show', show);
+  for (const el of document.body.children) {
+    if (el !== overlay && el.tagName !== 'SCRIPT') el.inert = show;
+  }
+  if (show && document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
+}
+
 async function api(path, opts = {}) {
   opts.headers = Object.assign({}, opts.headers, AUTH_TOKEN ? { 'Authorization': 'Bearer ' + AUTH_TOKEN } : {});
-  const res = await fetch(path, opts);
-  const json = await res.json();
-  if (!res.ok || !json.ok) throw new Error(json.error || ('HTTP ' + res.status));
-  return json.data;
+  const isWrite = (opts.method || 'GET').toUpperCase() === 'POST';
+  if (isWrite) setBusy(true);
+  try {
+    const res = await fetch(path, opts);
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || ('HTTP ' + res.status));
+    return json.data;
+  } finally {
+    if (isWrite) setBusy(false);
+  }
 }
 
 function setStatus(id, msg, ok) {
@@ -809,5 +851,12 @@ loadCurrentSettings();
 loadHistory(currentMinutes);
 loadSetupLink();
 </script>
+<div id="busy-overlay" role="status" aria-live="polite" aria-busy="true">
+  <div class="busy-box">
+    <div class="spinner" aria-hidden="true"></div>
+    <div class="busy-title">Updating the base…</div>
+    <div class="busy-sub">Sending and confirming. This can take up to 25 s if the base needs a retry.</div>
+  </div>
+</div>
 </body>
 </html>
