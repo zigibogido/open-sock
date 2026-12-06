@@ -162,7 +162,7 @@
   <div id="settings-load-status" class="status" style="margin:-10px 0 16px;"></div>
 
   <div id="setup-link-card" class="card" style="display:none; margin-bottom:14px;">
-    <h2 style="margin-bottom:6px;">Pairing a new base?</h2>
+    <h2 style="margin-bottom:6px;">No base found: pair one</h2>
     <div class="sub" style="margin-bottom:10px;">Opens over HTTPS with a certificate this server generated itself, not
       a publicly-trusted one -- your browser <em>will</em> show a "connection not private" warning the first time.
       That's expected (Web Bluetooth requires HTTPS, but doesn't require the certificate to be trusted) and safe to
@@ -259,10 +259,19 @@
     </div>
 
     <div class="subsection settings-card loading" id="card-base-alerts">
-      <h2>Base alerts (push/voice prompts)</h2>
-      <div class="sub" style="margin:-4px 0 10px;">The app's four notification toggles -- distinct from the
-        Heart rate alert thresholds above, which only set when an alert fires, not whether it's announced.
-        Each toggle applies immediately, no separate Apply button.</div>
+      <h2>Working mode and base alerts</h2>
+      <div class="row">
+        <label for="working-mode">Mode</label>
+        <select id="working-mode">
+          <option value="0">Standard</option>
+          <option value="1">Mute</option>
+        </select>
+      </div>
+      <div id="mode-status" class="status"></div>
+      <div class="sub" style="margin:6px 0 10px;">The app's four voice-prompt toggles, distinct from the
+        heart rate thresholds above (those set when an alert fires, not whether it is announced).
+        Each change applies immediately. In Mute mode the base speaks none of them, so they show as off
+        and are locked; your choices come back when you switch to Standard.</div>
       <div class="checkbox-row" style="margin-bottom:8px;">
         <input type="checkbox" id="base_alert_hr" data-prompt="hr">
         <label for="base_alert_hr" style="min-width:auto;">Heart rate out of range</label>
@@ -280,21 +289,6 @@
         <label for="base_alert_battery" style="min-width:auto;">Sock low battery</label>
       </div>
       <div id="base-alerts-status" class="status"></div>
-    </div>
-
-    <div class="subsection settings-card loading" id="card-mode">
-      <h2>Working mode</h2>
-      <div class="row">
-        <label for="working-mode">Mode</label>
-        <select id="working-mode">
-          <option value="0">Standard</option>
-          <option value="1">Mute</option>
-        </select>
-      </div>
-      <div class="row" style="margin-top:10px;">
-        <button onclick="setMode()">Apply</button>
-      </div>
-      <div id="mode-status" class="status"></div>
     </div>
   </div>
 
@@ -482,15 +476,30 @@ async function setAlerts() {
   } catch (e) { setStatus('alerts-status', e.message, false); }
 }
 
+// Last values the base reported. In Mute the prompts are shown off and locked (the base plays none of
+// them), but the stored bitmask is never rewritten, so switching back restores the choices.
+let lastTones = null, lastMode = 0;
+function renderPrompts() {
+  const mute = lastMode === 1;
+  for (const [name, mask] of Object.entries(PROMPT_MASKS)) {
+    const el = document.getElementById(`base_alert_${name}`);
+    el.checked = !mute && lastTones !== null && (lastTones & mask) !== 0;
+    el.disabled = mute;
+  }
+  document.getElementById('working-mode').value = String(lastMode);
+}
+
 for (const el of document.querySelectorAll('#card-base-alerts input[type=checkbox]')) {
   el.addEventListener('change', () => setBaseAlert(el.dataset.prompt, el.checked, el));
 }
+document.getElementById('working-mode').addEventListener('change', setMode);
 
 async function setBaseAlert(prompt, on, el) {
   setStatus('base-alerts-status', 'sending… (~8s, retries a few times over a lossy link)', true);
   try {
     const data = await api('/api/settings/prompts', { method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({ prompt, on }) });
+    lastTones = parseInt(data.after, 10);
     setStatus('base-alerts-status', `confirmed: base now reports tones_pushes=${data.after}`, true);
   } catch (e) {
     el.checked = !on; // revert the toggle -- the base never actually got the change
@@ -506,11 +515,13 @@ async function setMode() {
       body: JSON.stringify({ mode }) });
     const applied = (data.params || []).find(p => p.param_type === 3546);
     if (applied && parseInt(applied.param_value, 10) === mode) {
-      setStatus('mode-status', `confirmed: base now reports ${applied.param_value === '1' ? 'Mute' : 'Standard'}`, true);
+      lastMode = mode;
+      setStatus('mode-status', `confirmed: base now reports ${mode === 1 ? 'Mute' : 'Standard'}`, true);
     } else {
       setStatus('mode-status', `sent, but readback shows ${applied ? applied.param_value : 'unknown'} (wanted ${mode}) — try again`, false);
     }
   } catch (e) { setStatus('mode-status', e.message, false); }
+  renderPrompts();   // also puts the select back on the real mode after a failure
 }
 
 function setSelectValue(selectId, value) {
@@ -603,22 +614,14 @@ async function loadCurrentSettings() {
     }
 
     const tonesPushes = paramValue(params, 3516);
-    if (tonesPushes !== null) {
-      const bits = parseInt(tonesPushes, 10);
-      for (const [name, mask] of Object.entries(PROMPT_MASKS)) {
-        document.getElementById(`base_alert_${name}`).checked = (bits & mask) !== 0;
-      }
+    const mode = paramValue(params, 3546);
+    if (tonesPushes !== null && mode !== null) {
+      lastTones = parseInt(tonesPushes, 10);
+      lastMode = parseInt(mode, 10) === 1 ? 1 : 0;
+      renderPrompts();
       markLoaded('card-base-alerts');
     } else {
       markFailed('card-base-alerts');
-    }
-
-    const mode = paramValue(params, 3546);
-    if (mode !== null) {
-      document.getElementById('working-mode').value = mode;
-      markLoaded('card-mode');
-    } else {
-      markFailed('card-mode');
     }
     // Note: there's no confirmed readback mapping yet for brightness_auto specifically,
     // so that checkbox is left as-is rather than guessed from an unconfirmed param.
@@ -630,7 +633,8 @@ async function loadCurrentSettings() {
     markFailed('card-movement');
     markFailed('card-alerts');
     markFailed('card-base-alerts');
-    markFailed('card-mode');
+    baseUnreachable = true;
+    showSetupLink(true);   // the base is not answering: offer the wizard
     setStatus('settings-load-status', 'could not load current settings: ' + e.message, false);
   }
 }
@@ -838,12 +842,18 @@ window.addEventListener('resize', () => renderAllCharts(lastSamples));
 // skeleton or flash) until the new data is in, per the dataviz skill.
 setInterval(() => loadHistory(currentMinutes, { keepFrame: true }), 60000);
 
+// The wizard link only shows when it is useful: no base paired yet, or the paired base did not
+// answer when the settings loaded (see loadCurrentSettings).
+let setupInfo = null, baseUnreachable = false;
+function showSetupLink(show) {
+  if (!setupInfo || !setupInfo.enabled) return;
+  document.getElementById('setup-link').href = `https://${location.hostname}:${setupInfo.port}/`;
+  document.getElementById('setup-link-card').style.display = show ? 'block' : 'none';
+}
 async function loadSetupLink() {
   try {
-    const info = await api('/api/setup-info');
-    if (!info.enabled) return;
-    document.getElementById('setup-link').href = `https://${location.hostname}:${info.port}/`;
-    document.getElementById('setup-link-card').style.display = 'block';
+    setupInfo = await api('/api/setup-info');
+    showSetupLink(!setupInfo.paired || baseUnreachable);
   } catch (e) { /* non-essential -- just skip showing the card */ }
 }
 

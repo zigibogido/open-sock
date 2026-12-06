@@ -12,33 +12,29 @@ calls, state = [], {'held': 0, 'reachable': True, 'telemetry': True, 'scan': []}
 
 class EufyBaseError(Exception): pass
 fake_ec = types.ModuleType('eufy_client'); fake_ec.EufyBaseError = EufyBaseError
-@contextlib.contextmanager
-def lan_lock(timeout=0):
-    state['held'] += 1; calls.append('lock+')
-    try: yield
-    finally: state['held'] -= 1; calls.append('lock-')
 class Sess:
     def __enter__(self):
         if not state['reachable']: raise EufyBaseError('no announce (f1 41)')
+        state['held'] += 1; calls.append('sess+')
         return self
-    def __exit__(self, *a): pass
+    def __exit__(self, *a): state['held'] -= 1; calls.append('sess-')
 def read_telemetry():
     if not state['telemetry']: raise EufyBaseError('no telemetry')
     return {}
-fake_ec.lan_lock, fake_ec.EufyBaseSession, fake_ec.read_telemetry = lan_lock, Sess, read_telemetry
+def scan_socks(sess):
+    assert state['held'] >= 1, 'scan outside a session'
+    calls.append(3500)
+    if state.get('fail'): raise EufyBaseError('boom')
+    return sorted(state['scan'], key=lambda d: d.get('rssi', -999), reverse=True)  # the real one sorts
+def bind_sock(sess, mac):
+    assert state['held'] >= 1, 'bind outside a session'
+    calls.append(3501); calls.append(('mac', mac))
+fake_ec.EufyBaseSession, fake_ec.read_telemetry = Sess, read_telemetry
+fake_ec.scan_socks, fake_ec.bind_sock = scan_socks, bind_sock
 
 fake_srv = types.ModuleType('server'); fake_srv._lock = threading.Lock()
 
-fake_sp = types.ModuleType('sock_pair')
-def run_client(cmd, timeout):
-    assert state['held'] >= 1, 'client run outside the LAN lock'
-    calls.append(cmd['cmd']); 
-    if cmd['cmd'] == 3501: calls.append(('mac', cmd['payload']['mac']))
-    if state.get('fail'): raise SystemExit('client failed (rc=1): boom')
-    return 'out'
-fake_sp.run_client = run_client
-fake_sp.find_socks = lambda out: list(state['scan'])
-sys.modules.update(eufy_client=fake_ec, server=fake_srv, sock_pair=fake_sp)
+sys.modules.update(eufy_client=fake_ec, server=fake_srv)
 
 from setup import setup_server
 tmp = tempfile.mkdtemp(); creds = os.path.join(tmp, 'c.json'); setup_server.CREDENTIALS_PATH = creds
@@ -60,6 +56,7 @@ st, d = call('GET', '/api/base-status'); ok(d['paired'] and d['reachable'] and d
 state['reachable'] = False
 st, d = call('GET', '/api/base-status'); ok(d['paired'] and not d['reachable'] and 'announce' in d['error'], 'paired but silent -> reachable False with the reason')
 
+state['reachable'] = True
 state['scan'] = [{'dev_name': 'eufy Baby Sock AAAA', 'mac': 'mac-token-aaaa', 'rssi': -70},
                  {'dev_name': 'eufy Baby Sock BBBB', 'mac': 'mac-token-bbbb', 'rssi': -20}]
 st, d = call('POST', '/api/sock/scan')
@@ -69,16 +66,16 @@ ok('mac' not in json.dumps(d).lower() and 'mac-token' not in json.dumps(d), 'sca
 calls.clear()
 st, d = call('POST', '/api/sock/bind', {'name': 'eufy Baby Sock AAAA'})
 ok(d['ok'] and d['sent'] and d['name'] == 'eufy Baby Sock AAAA', 'bind picks the sock the person chose')
-ok(calls == ['lock+', 3500, 3501, ('mac', 'mac-token-aaaa'), 'lock-'], f'fresh scan, then bind with that sock\'s MAC, one lock span: {calls}')
+ok(calls == ['sess+', 3500, 3501, ('mac', 'mac-token-aaaa'), 'sess-'], f'fresh scan, then bind with that sock\'s MAC, in one session: {calls}')
 
 calls.clear(); st, d = call('POST', '/api/sock/bind', {'name': 'gone'}); ok(d['ok'] and ('mac', 'mac-token-bbbb') in calls, 'unknown name falls back to the strongest sock')
 state['scan'] = []; st, d = call('POST', '/api/sock/bind', {}); ok(not d['ok'] and 'no sock found' in d['error'], 'no sock in range -> clear error, no bind sent')
 state['scan'] = [{'dev_name': 'x Sock', 'mac': 'mac-token-cccc', 'rssi': 0}]; state['fail'] = True
-st, d = call('POST', '/api/sock/scan'); ok(not d['ok'] and 'boom' in d['error'], 'client failure -> error JSON, server keeps running')
-st, d = call('POST', '/api/sock/bind', {}); ok(not d['ok'] and 'boom' in d['error'], 'bind client failure -> error JSON')
+st, d = call('POST', '/api/sock/scan'); ok(not d['ok'] and 'boom' in d['error'], 'scan failure -> error JSON, server keeps running')
+st, d = call('POST', '/api/sock/bind', {}); ok(not d['ok'] and 'boom' in d['error'], 'bind scan failure -> error JSON')
 state['fail'] = False
 st, d = call('GET', '/api/sock/status'); ok(d['connected'] is True, 'telemetry seen -> connected')
 state['telemetry'] = False; st, d = call('GET', '/api/sock/status'); ok(d['connected'] is False and 'detail' in d, 'no telemetry -> connected False')
 ok(fake_srv._lock.acquire(blocking=False), 'in-process lock released after every request'); fake_srv._lock.release()
-ok(state['held'] == 0, 'LAN lock released after every request')
+ok(state['held'] == 0, 'session closed after every request')
 print(f'{fails} FAILED' if fails else 'all sock-api tests passed'); sys.exit(1 if fails else 0)

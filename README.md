@@ -39,7 +39,7 @@ app uses.
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc22   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc23   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
@@ -144,22 +144,16 @@ command catalogue: [`docs/commands.md`](docs/commands.md).
 
 ## Enhancements
 
-Ideas not built yet, so they are not lost. Background for each is in `docs/findings.md`
-(the entry "Why sock pairing is slow and why a UI write sometimes needs a second click").
+Built in rc23, waiting for a live test (see `docs/findings.md`, "rc23"):
+faster sock pairing (one session, no fixed 30 s listens), working mode merged with the base
+prompts (Mute shows them off and locked), and the wizard link shown only when no base is
+paired or answering.
 
-- **Faster sock pairing.** The wizard runs the LAN client as three separate subprocesses
-  (scan, scan again, bind), each doing a full handshake and then listening a fixed 30 s,
-  about 105 s in total. The firmware does not need that: the base's bind thread runs on its
-  own and the scan list is global. Use one in-process session for scan then bind (cmd 3500
-  then 3501), return as soon as the scan list arrives, and reuse the first scan's result
-  for the bind. Expected: roughly 15-20 s. Needs a live pairing test.
+Not built yet:
+
 - **Pair a second sock**, in the first-time workflow and from an "Add sock" button on the
-  dashboard that runs the same workflow. Limit to two socks.
-- **Wizard link on the dashboard.** Show a link to the pairing wizard and its disclaimer
-  only when no base is paired or found.
-- **Merge "Working mode" with the base prompts**, and make Mute switch all prompts off, as
-  the official app does. (Firmware: Mute has its own mask, cmd 3547, and silences voice
-  prompts anyway; see the findings.)
+  dashboard that runs the same workflow. Limit to two socks. The firmware supports channels
+  44 and 45; the dashboard currently reads and writes only the first sock's rows.
 - **Option to use Eufy's own servers** in the workflow, with the user's real account
   details, instead of the self-hosted fake cloud.
 

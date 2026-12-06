@@ -139,53 +139,40 @@ class Handler(BaseHTTPRequestHandler):
             return self._send_json(200, {'ok': True, 'paired': True, 'reachable': False,
                                          'error': str(e), 'dashboard_port': dash_port})
 
-    def _scan_socks(self):
-        """cmd 3500 via the same client sock_pair.py uses. Returns the base's
-        scan_list entries whose name contains "Sock", strongest first. Caller
-        must hold the locks."""
-        import sock_pair
-        try:
-            out = sock_pair.run_client({'cmd': 3500, 'payload': {}}, 60)
-        except SystemExit as e:  # run_client exits on a client failure
-            raise RuntimeError(str(e))
-        return sorted(sock_pair.find_socks(out), key=lambda d: d.get('rssi', -999), reverse=True)
-
     def _handle_sock_scan(self):
         eufy_client, lan_server = self._lan()
         try:
-            with lan_server._lock, eufy_client.lan_lock():
-                socks = self._scan_socks()
-        except (RuntimeError, eufy_client.EufyBaseError) as e:
+            # The session takes the shared LAN file lock itself; one in-process session
+            # (not a subprocess that always listens 30 s) -- see docs/findings.md.
+            with lan_server._lock, eufy_client.EufyBaseSession() as sess:
+                socks = eufy_client.scan_socks(sess)
+        except eufy_client.EufyBaseError as e:
             return self._send_json(200, {'ok': False, 'error': str(e)})
         # Names and signal only -- the MAC stays on the server.
         return self._send_json(200, {'ok': True, 'socks': [
             {'name': d.get('dev_name', ''), 'rssi': d.get('rssi')} for d in socks]})
 
     def _handle_sock_bind(self):
-        """Fresh scan, then cmd 3501 for the chosen sock, back to back under
-        one lock: the bind only works right after a scan (findings, "SOCK
-        PAIRING WORKS FROM OUR OWN CLIENT"). The outcome is async (60 s +
-        30 s windows on the base) -- the page confirms via /api/sock/status."""
+        """Fresh scan, then cmd 3501 for the chosen sock, back to back in ONE session:
+        the bind only works right after a scan (findings, "SOCK PAIRING WORKS FROM OUR
+        OWN CLIENT"). The outcome is async (60 s + 30 s windows on the base) -- the page
+        confirms via /api/sock/status."""
         length = int(self.headers.get('Content-Length', 0))
         try:
             body = json.loads(self.rfile.read(length) or b'{}')
         except ValueError:
             return self._send_json(400, {'ok': False, 'error': 'invalid JSON'})
         want = body.get('name')
-        import sock_pair
         eufy_client, lan_server = self._lan()
         try:
-            with lan_server._lock, eufy_client.lan_lock():
-                socks = self._scan_socks()
+            with lan_server._lock, eufy_client.EufyBaseSession() as sess:
+                socks = eufy_client.scan_socks(sess)
                 if not socks:
                     return self._send_json(200, {'ok': False, 'error':
                         'no sock found -- is it on or next to the base? Re-seat it and try again.'})
                 pick = next((d for d in socks if d.get('dev_name') == want), None) or socks[0]
-                try:
-                    sock_pair.run_client({'cmd': 3501, 'payload': {'mac': pick['mac']}}, 60)
-                except SystemExit as e:
-                    raise RuntimeError(str(e))
-        except (RuntimeError, eufy_client.EufyBaseError) as e:
+                eufy_client.bind_sock(sess, pick['mac'])
+        except eufy_client.EufyBaseError as e:
             return self._send_json(200, {'ok': False, 'error': str(e)})
         return self._send_json(200, {'ok': True, 'sent': True, 'name': pick.get('dev_name', '')})
 

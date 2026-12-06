@@ -131,7 +131,9 @@ class Handler(BaseHTTPRequestHandler):
             # doesn't otherwise know about it.
             enabled = os.environ.get('EUFY_ENABLE_SETUP', '1').strip().lower() not in ('0', 'false', 'no', '')
             port = int(os.environ.get('EUFY_SETUP_PORT', '8443'))
-            return self._send_json(200, {'ok': True, 'data': {'enabled': enabled, 'port': port}})
+            key, account = eufy_client._current_credentials()
+            return self._send_json(200, {'ok': True, 'data': {
+                'enabled': enabled, 'port': port, 'paired': bool(key and account)}})
         if self.path.startswith('/api/history'):
             from urllib.parse import urlsplit, parse_qs
             qs = parse_qs(urlsplit(self.path).query)

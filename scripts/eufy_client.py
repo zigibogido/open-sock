@@ -85,6 +85,10 @@ COMMAND_SUBTYPES = {
     # with its DEFAULT_SUBTYPE (= 3515's); confirmed live 2026-12-03. The padded
     # JSON is 144 bytes for 36-40 char accounts, matching that subtype's length.
     1201: bytes.fromhex('460590000000010000010000'),
+    # sock pairing: scan, then bind with a MAC from the scan_list. standalone_client.py
+    # sends both with its default (= 3515's) subtype; paired a real sock 2026-12-03.
+    3500: bytes.fromhex('460590000000010000010000'),
+    3501: bytes.fromhex('460590000000010000010000'),
 }
 
 SUPPORTED_WRITE_COMMANDS = set(COMMAND_SUBTYPES)
@@ -320,12 +324,14 @@ class EufyBaseSession:
             except socket.timeout:
                 pass
 
-    def collect(self, duration: float = 5.0, write_cmd: dict = None, write_after: float = 1.0):
+    def collect(self, duration: float = 5.0, write_cmd: dict = None, write_after: float = 1.0,
+                stop_when=None):
         """Run the keepalive loop for `duration` seconds. If write_cmd is
         given, send it `write_after` seconds in (lets the session warm up
         first, matching the proven script's timing). Returns a dict with
         whatever JSON objects were decoded: {'telemetry': {...} or None,
-        'params': {...} or None, 'all': [ {...}, ... ]}."""
+        'params': {...} or None, 'all': [ {...}, ... ]}. `stop_when(results)`,
+        if given, is checked every loop pass and ends the window early once true."""
         s = self.sock
         base_addr = self.base_addr
         status_header = bytes.fromhex('f1d00024d1000000585a59484f0410000000010000010000')
@@ -352,6 +358,8 @@ class EufyBaseSession:
         results = {'telemetry': None, 'params': None, 'all': []}
 
         while time.time() < end:
+            if stop_when is not None and stop_when(results):
+                break
             if time.time() >= next_status:
                 pkt = bytearray(status_header)
                 pkt[7] = status_msgid % 256
@@ -424,8 +432,10 @@ class EufyBaseSession:
 
 
 def read_telemetry(duration: float = 25.0) -> dict:
+    # The base pushes cmd 3503 about every 20 s; return as soon as one arrives
+    # instead of always waiting out the window.
     with EufyBaseSession() as sess:
-        res = sess.collect(duration=duration)
+        res = sess.collect(duration=duration, stop_when=lambda r: r['telemetry'] is not None)
     if res['telemetry'] is None:
         raise EufyBaseError('no telemetry (cmd 3503) seen in the window -- try again')
     return res['telemetry']
@@ -601,3 +611,31 @@ def write_volume(volume: int, play_tone: bool = True, duration: float = 8.0) -> 
         'telemetry': res['telemetry'],
         'params': res['params']['params'] if res['params'] else None,
     }
+
+
+def _scan_list(results: dict):
+    """The newest scan_list from a collect() result, or None if none arrived."""
+    found = None
+    for o in results['all']:
+        pl = o.get('payload') if isinstance(o, dict) else None
+        if isinstance(pl, dict) and 'scan_list' in pl:
+            found = pl['scan_list']
+    return found
+
+
+def scan_socks(sess, duration: float = 25.0) -> list:
+    """cmd 3500 in an open session. Returns the scan_list entries whose name contains
+    "Sock", strongest signal first, as soon as a non-empty list arrives (or [] at the
+    deadline). The old path ran a subprocess that always listened 30 s."""
+    res = sess.collect(duration=duration, write_cmd={'cmd': 3500, 'payload': {}}, write_after=0.3,
+                       stop_when=lambda r: bool(_scan_list(r)))
+    socks = [d for d in (_scan_list(res) or []) if 'sock' in d.get('dev_name', '').lower()]
+    return sorted(socks, key=lambda d: d.get('rssi', -999), reverse=True)
+
+
+def bind_sock(sess, mac: str, settle: float = 2.5) -> None:
+    """cmd 3501 with a MAC exactly as the base printed it in scan_list; must follow a fresh
+    scan_socks() (the base's BLE MCU needs a recent scan result). The base's bind thread
+    runs on its own (60 s + 30 s timers, audible), so the session can close right after
+    the write has been sent and resent."""
+    sess.collect(duration=settle, write_cmd={'cmd': 3501, 'payload': {'mac': mac}}, write_after=0.2)
