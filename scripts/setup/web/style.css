@@ -85,4 +85,5 @@ ul#networks li.msg:hover { border-color: var(--border); }
 .help-card ul.help-list li { margin-bottom: 6px; }
 .help-card dl.help-list { margin: 0; font-size: 0.85rem; }
 .help-card dt { font-weight: 600; margin-top: 8px; }
-.help-card dd { margin: 2px 0 0; color: var(--muted); }
+.help-card dd { margin: 3px 0 0; color: var(--muted); }
+.help-card a { color: var(--accent); }
