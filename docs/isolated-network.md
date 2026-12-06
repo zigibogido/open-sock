@@ -269,8 +269,7 @@ to `rig.env` (gitignored) and edit it. `DRY_RUN=1` prints what a script would do
 ```bash
 sudo tools/isolated/pair-setup.sh        # 443 rules + ufw 9443 + throwaway cert + care-app responder
 # factory-reset the base, run the wizard, wait for "setup successful"
-sudo tools/isolated/pair-teardown.sh     # stops the responder, removes the rules, deletes its log
-sudo tools/isolated/pair-teardown.sh --purge   # same, and deletes the certificate too
+sudo tools/isolated/pair-teardown.sh     # stops the responder, removes the rules, deletes its log and the certificate
 ```
 `pair-setup.sh` checks that something is listening on 9443 and says FAIL if not; watch
 `sudo tail -f /run/open-sock-isolated/care_tls.log` for `check_hub`. Both scripts are idempotent.

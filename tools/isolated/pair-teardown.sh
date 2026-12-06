@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Pairing mode OFF: undoes pair-setup.sh. Run once the base has registered:
-#   sudo tools/isolated/pair-teardown.sh [--purge]
+#   sudo tools/isolated/pair-teardown.sh
 # Stops the responder, removes the three port-443 rules, and deletes the responder's log (it holds
-# request paths and body key names). --purge also deletes the throwaway certificate.
+# request paths and body key names) and the throwaway certificate (pair-setup.sh makes a new one).
 # Idempotent; safe to run when pairing mode is already off. DRY_RUN=1 prints instead of running.
 set -u
 . "$(dirname "$0")/pair-lib.sh"
@@ -21,5 +21,5 @@ if command -v ufw >/dev/null; then run ufw delete allow in on "$AP" from "$BASE"
 else remove filter INPUT -i "$AP" -s "$BASE" -p tcp --dport "$TLS_PORT" -j ACCEPT; fi
 
 run rm -f "$RUN/care_tls.log" && echo "delete  $RUN/care_tls.log"
-[ "${1:-}" = --purge ] && { run rm -rf "$STATE"; echo "delete  $STATE (certificate)"; }
+run rm -rf "$STATE" && echo "delete  $STATE (certificate)"
 echo "Pairing mode is OFF."
