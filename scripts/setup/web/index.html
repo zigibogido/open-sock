@@ -28,6 +28,51 @@
   <code>python3 scripts/ble_pair_direct.py</code>.</p>
 </div>
 
+<details id="ble-help" class="card help-card">
+  <summary>No base showing up in the Bluetooth list? Browser and Bluetooth tips</summary>
+  <p class="hint">The list only shows devices whose name starts with <code>eufy_</code>. Check these first:</p>
+  <ul class="help-list">
+    <li><strong>The base must be in pairing mode.</strong> A base that is already set up does not advertise.
+      Factory-reset it (hold the reset button until it announces the reset) and wait for the pairing sound or
+      light. Pairing mode times out, so reset again if you took a while. Close the Eufy app (and any other
+      tab on this page): the base only talks to one Bluetooth client at a time.</li>
+    <li><strong>Stay close.</strong> Within a metre or two of the base while connecting.</li>
+    <li><strong>Use a browser that has Web Bluetooth.</strong> Chrome, Edge, Opera and Samsung Internet do.
+      Firefox and Safari do not, on any device. See the list below.</li>
+    <li><strong>Use the HTTPS address</strong> you were sent to (the "not private" warning is expected). Over
+      plain <code>http://</code> the browser hides Bluetooth entirely.</li>
+  </ul>
+  <h3>By device</h3>
+  <dl class="help-list">
+    <dt>Windows (Chrome / Edge)</dt>
+    <dd>Turn Bluetooth on (Settings &rarr; Bluetooth &amp; devices). Update the Bluetooth driver if the list
+      stays empty. Opera works too; Firefox does not.</dd>
+    <dt>macOS (Chrome / Edge)</dt>
+    <dd>Allow the browser under System Settings &rarr; Privacy &amp; Security &rarr; Bluetooth, then restart
+      it. Safari and Firefox cannot do this.</dd>
+    <dt>Linux (Chrome / Chromium / Edge)</dt>
+    <dd>The BlueZ service must be running (<code>systemctl status bluetooth</code>) and the adapter powered
+      on. If there is no Bluetooth prompt at all, open <code>chrome://flags/#enable-web-bluetooth</code>,
+      enable it and restart the browser. Flatpak and Snap browsers may need Bluetooth access granted.</dd>
+    <dt>ChromeOS</dt>
+    <dd>Chrome works; turn Bluetooth on in the system tray.</dd>
+    <dt>Android (Chrome / Edge / Samsung Internet)</dt>
+    <dd>Turn Bluetooth on. On Android 12 and newer allow "Nearby devices" for the browser; on Android 11 and
+      older turn Location on (Android ties Bluetooth scanning to it). Firefox for Android does not support
+      it.</dd>
+    <dt>iPhone / iPad (any browser)</dt>
+    <dd>Safari, Chrome and Firefox on iOS cannot do Web Bluetooth, because Apple forces them onto its own
+      engine. Use an Android phone or a computer instead. A third-party browser such as Bluefy adds Web
+      Bluetooth on iOS, but it is untested with this wizard.</dd>
+    <dt>Brave</dt>
+    <dd>Web Bluetooth is off by default: enable <code>brave://flags/#brave-web-bluetooth-api</code> and
+      restart, or use Chrome or Edge.</dd>
+  </dl>
+  <p class="hint">Still nothing? Close the picker, press Connect again, and watch the log at the bottom of the
+    page. The command-line fallback <code>python3 scripts/ble_pair_direct.py</code> does the same job from a
+    machine with Bluetooth.</p>
+</details>
+
 <div id="step-serial" class="card">
   <h2>1 · Connect to the base</h2>
   <label for="serial">Base serial number</label>
@@ -106,6 +151,7 @@ let handle = null; // set once connect() succeeds
 
 if (!window.isSecureContext || !navigator.bluetooth) {
   document.getElementById('unsupported').style.display = 'block';
+  document.getElementById('ble-help').style.display = 'block';
   stepSerial.style.display = 'none';
 }
 
@@ -234,6 +280,8 @@ document.getElementById('connect-btn').addEventListener('click', async () => {
     setStep(2);
   } catch (e) {
     errorEl.textContent = `Connect failed: ${e.message}`;
+    // No device in the chooser / chooser dismissed / connect failed: offer the tips (collapsed).
+    document.getElementById('ble-help').style.display = 'block';
     console.error(e);
   }
 });

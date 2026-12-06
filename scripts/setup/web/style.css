@@ -75,3 +75,14 @@ ul#networks li.msg:hover { border-color: var(--border); }
 }
 #unsupported { display: none; }
 #step-wifi, #step-sock { display: none; }
+
+/* Collapsible Bluetooth help, shown (collapsed) when no device is found. */
+.help-card { display: none; padding: 10px 16px; }
+.help-card summary { cursor: pointer; color: var(--accent); font-size: 0.9rem; }
+.help-card[open] summary { margin-bottom: 8px; }
+.help-card h3 { font-size: 0.9rem; margin: 12px 0 4px; }
+.help-card ul.help-list { margin: 6px 0 0; padding-left: 18px; font-size: 0.85rem; }
+.help-card ul.help-list li { margin-bottom: 6px; }
+.help-card dl.help-list { margin: 0; font-size: 0.85rem; }
+.help-card dt { font-weight: 600; margin-top: 8px; }
+.help-card dd { margin: 2px 0 0; color: var(--muted); }
