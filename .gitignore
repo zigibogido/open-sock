@@ -21,3 +21,4 @@ scripts/eufy_history.sqlite3*
 
 # Local secrets (AES key, account ID, API token). Copy .env.example to .env.
 .env
+tools/isolated/rig.env

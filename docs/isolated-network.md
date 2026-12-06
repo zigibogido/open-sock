@@ -259,20 +259,28 @@ docker logs open-sock --since 10m 2>&1 | grep -E ' (400|404) |non-JSON'   # shou
   may validate more; a second base is the real test of the per-device parts (the
   derived DID, license and AES key).
 
-## 9. Helper script and systemd units (so nothing is lost on reboot)
+## 9. Helper scripts (so nothing is lost or typed by hand)
 
-`tools/isolated/rig.sh` plus the units in `tools/isolated/systemd/` replace the typed-by-hand
-commands above. Copy `tools/isolated/open-sock-isolated.env.example` to
-`/etc/open-sock-isolated.env` and edit it, copy the four `*.service` files to `/etc/systemd/system/`, then:
+All in `tools/isolated/`, run from the checkout with `sudo`. Defaults are the reference rig
+(`AP=wlp2s0`, `BASE=10.10.10.10`, `HOST_IP=10.10.10.1`); for another rig copy `rig.env.example`
+to `rig.env` (gitignored) and edit it. `DRY_RUN=1` prints what a script would do.
+
+**Pairing mode** (before pairing a base or after a factory reset):
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now open-sock-ipecho open-sock-ntp open-sock-firewall   # always on
-sudo tools/isolated/rig.sh status          # read-only check of rules, listeners and answers
-sudo tools/isolated/rig.sh pair-on         # before pairing or a factory reset
-sudo tools/isolated/rig.sh pair-off        # afterwards (then delete /var/log/open-sock-isolated/care_tls.log)
+sudo tools/isolated/pair-setup.sh        # 443 rules + ufw 9443 + throwaway cert + care-app responder
+# factory-reset the base, run the wizard, wait for "setup successful"
+sudo tools/isolated/pair-teardown.sh     # stops the responder, removes the rules, deletes its log
+sudo tools/isolated/pair-teardown.sh --purge   # same, and deletes the certificate too
 ```
-`pair-on` adds the three port-443 rules, the ufw allow for tcp 9443 and starts
-`open-sock-care-tls` (never `enable` that unit). All firewall steps are idempotent, and
-`DRY_RUN=1` prints what would run. A re-pairing that stalls with a REDIRECT 443->9443 rule
-but nothing listening on 9443 (or no ufw rule for it) is the usual symptom of skipping this.
+`pair-setup.sh` checks that something is listening on 9443 and says FAIL if not; watch
+`sudo tail -f /run/open-sock-isolated/care_tls.log` for `check_hub`. Both scripts are idempotent.
+Skipping this is the usual cause of a re-pairing that stalls: the 443 redirect exists but
+nothing answers on 9443.
 
+**Baseline** (optional): `tools/isolated/rig.sh status` checks the rules, listeners, services and
+responder answers read-only; `rig.sh up` applies the baseline firewall idempotently. The units in
+`tools/isolated/systemd/` (`open-sock-ipecho`, `open-sock-ntp`, `open-sock-firewall`) run the
+always-on responders and re-apply the firewall at boot: copy them to `/etc/systemd/system/`, put
+`REPO` and `HOST_IP` in `/etc/open-sock-isolated.env`, `systemctl enable --now` them. They run as
+a dynamic user, so the checkout they point at must be outside `/home`. Stop any copy of those
+responders you started by hand first.
