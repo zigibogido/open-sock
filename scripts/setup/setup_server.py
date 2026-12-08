@@ -187,11 +187,42 @@ class Handler(BaseHTTPRequestHandler):
         except eufy_client.EufyBaseError as e:
             return self._send_json(200, {'ok': True, 'connected': False, 'detail': str(e)})
 
+    def _handle_connect(self):
+        """Adopt a base already set up in the Eufy app (setup/connect.py).
+        The password is used for one login and never stored or logged."""
+        import eufy_account
+        from setup import connect
+        eufy_client, lan_server = self._lan()
+        try:
+            body = json.loads(self.rfile.read(int(self.headers.get('Content-Length', 0))) or b'{}')
+            fields = {k: str(body.get(k) or '') for k in ('serial', 'email', 'password', 'country')}
+        except (ValueError, AttributeError):
+            return self._send_json(400, {'ok': False, 'error': 'invalid JSON'})
+        if not all(fields.values()):
+            return self._send_json(400, {'ok': False, 'error': 'fill in every field'})
+        captcha = None
+        if body.get('captcha_id') and body.get('captcha_answer'):
+            captcha = (str(body['captcha_id']), str(body['captcha_answer']))
+        try:
+            connect.connect(path=CREDENTIALS_PATH, lan_lock=lan_server._lock, captcha=captcha,
+                            verify_code=str(body.get('verify_code') or '') or None, **fields)
+        except eufy_account.CaptchaRequired as e:
+            return self._send_json(200, {'ok': False, 'need': 'captcha',
+                                         'captcha_id': e.captcha_id, 'image': e.image})
+        except eufy_account.VerifyCodeRequired:
+            return self._send_json(200, {'ok': False, 'need': 'verify_code'})
+        except (eufy_account.LoginError, connect.ConnectError, eufy_client.EufyBaseError) as e:
+            return self._send_json(200, {'ok': False, 'error': str(e)})
+        return self._send_json(200, {'ok': True,
+                                     'dashboard_port': int(os.environ.get('EUFY_PORT', '8420'))})
+
     def do_POST(self):
         if self.path == '/api/sock/scan':
             return self._handle_sock_scan()
         if self.path == '/api/sock/bind':
             return self._handle_sock_bind()
+        if self.path == '/api/connect':
+            return self._handle_connect()
         if self.path != '/api/pair-complete':
             return self.send_error(404)
         length = int(self.headers.get('Content-Length', 0))

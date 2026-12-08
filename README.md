@@ -9,24 +9,31 @@ Bluetooth from your browser, points the base at its own built-in stand-in for
 Eufy's cloud, then talks to the base over the same local UDP protocol (PPCS) the
 app uses.
 
+There is also a second mode, **now being tested**: keep the base on your Eufy
+account (the app keeps working) and add the local dashboard alongside it. See
+[below](#base-already-set-up-in-the-eufy-app-testing-underway).
+
 ## Status
 
 - **Working end to end on one base:** pairing through the wizard (Wi-Fi scan,
   credentials, registration), adding the sock, the dashboard (live telemetry,
   history charts, brightness, speaker volume, working mode, voice-prompt toggles).
   Also confirmed: running the base on a network with **no internet at all**.
+- **Testing underway (rc26):** connecting a base that is already set up in the
+  Eufy app. Passes offline tests; not yet confirmed on hardware.
 - **Fixed but not yet confirmed on hardware:** the heart-rate alert card.
 - **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`),
   EU region. A second base is the real test of the per-device parts (the derived
   identity and AES key). **Next:** final testing, a Home Assistant integration (the
   MQTT bridge is only a sketch), and small web UI tidy-ups.
-- **You lose** the official app and cloud control for a base paired this way
+- **With a reset-and-pair setup you lose** the official app and cloud control for a base paired this way
   (its account is a random value the wizard makes up), plus OTA updates and the
   settings the app keeps in Eufy's cloud (device name, time format and similar).
 
 ## Requirements
 
-- A T8351 base and T8340 sock. The base must be **factory-reset** to pair it.
+- A T8351 base and T8340 sock. To pair it here it must be **factory-reset**
+  (not needed to connect a base already in the Eufy app).
 - A Linux (or other Docker) host on the **same LAN** as the base.
 - For pairing only: a phone or computer with **Bluetooth and Chrome or Edge**
   (Android or desktop; iOS can't do Web Bluetooth), near the base.
@@ -38,7 +45,7 @@ app uses.
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc25   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc26   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
@@ -54,10 +61,12 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
    *different* UDP port than the one it was sent to, which a stateful firewall
    drops. Allow UDP from the base's IP to `EUFY_LOCAL_PORT` (set to `32109`), e.g.
    `sudo ufw allow in from <base-ip> to any port 32109 proto udp`.
-2. **Factory-reset the base**, then open `https://<host>:8443` from a device with
+2. **Base already in the Eufy app?** Skip to
+   [that section](#base-already-set-up-in-the-eufy-app-testing-underway). Otherwise
+   **factory-reset the base**, then open `https://<host>:8443` from a device with
    Bluetooth (accept the self-signed certificate warning; Web Bluetooth needs HTTPS).
 3. **Step 1:** scan the QR code on the base's underside or type its 16-character
-   serial, then **Connect**.
+   serial, then **Connect** (choose "A new or reset base" first if asked).
 4. **Step 2:** scan for Wi-Fi networks or type one (2.4 GHz only), enter the
    password, **Pair**. The base should say "setup successful".
 5. **Step 3:** put the sock on the base and press **Pair my sock**. It unlocks once
@@ -67,6 +76,22 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
 
 The wizard saves the base's keys inside the container (`/data/active_base.json`), so
 no manual key extraction is needed.
+
+## Base already set up in the Eufy app (testing underway)
+Keeps the base on your account, so the Eufy app carries on working. No reset or Bluetooth.
+
+1. Give the base a fixed IP (DHCP reservation), set `EUFY_BASE_IP` to it, and make sure the
+   firewall rule from step 1 above is in place. Leave `EUFY_AES_KEY` and `EUFY_ACCOUNT_ID` unset.
+2. Open `https://<host>:8443` and choose **A base already in the Eufy app**.
+3. Enter the base's 16-character serial, and the email, password and country of the account
+   that **owns** the base (a shared family member's login will not work). The host needs internet
+   access for this login.
+4. The base's volume is moved one step and back, silently, to prove controls work. Nothing is
+   saved unless that succeeds; the password is never saved.
+
+Not yet confirmed on hardware: the whole flow, whether the dashboard and app interfere with
+each other (check that app alerts still arrive), and Eufy's captcha / emailed-code prompts.
+Do not rely on this setup for monitoring until you have checked those.
 
 ## Dashboard
 

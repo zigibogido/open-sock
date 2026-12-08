@@ -218,6 +218,32 @@ def lan_lock(timeout: float = 120.0):
         fd.close()  # closing releases the flock
 
 
+def parse_did(announce: bytes) -> str:
+    """P2P id from an `f1 41 00 14` announce: 8-byte prefix, u32 BE number,
+    8-byte suffix (text fields NUL-padded)."""
+    if len(announce) < 24 or announce[:4] != bytes.fromhex('f1410014'):
+        raise EufyBaseError('unexpected announce from the base')
+    text = lambda b: b.rstrip(b'\0').decode('ascii', 'replace')
+    number = int.from_bytes(announce[12:16], 'big')
+    return f'{text(announce[4:12])}-{number:06d}-{text(announce[16:24])}'
+
+
+def read_did(base_ip: str = BASE_IP) -> str:
+    """Ask the base for its P2P id. Needs no credentials."""
+    with lan_lock(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
+        s.settimeout(1)
+        for _ in range(6):
+            s.sendto(bytes.fromhex('f1300000'), (base_ip, BROADCAST_PORT))
+            try:
+                data, _ = s.recvfrom(2048)
+            except socket.timeout:
+                continue
+            if data[:2] == b'\xf1\x41':
+                return parse_did(data)
+    raise EufyBaseError(f'no reply from a base at {base_ip} -- check EUFY_BASE_IP and the firewall')
+
+
 class EufyBaseSession:
     """One handshake + a short listen/write window, then close. Use as a
     context manager: `with EufyBaseSession() as sess: sess.collect(...)`."""

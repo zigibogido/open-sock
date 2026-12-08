@@ -10,6 +10,39 @@
 <h1>Eufy Sock — setup</h1>
 <div class="sub">Pair your base, then add your sock. Self-hosted, no app needed.</div>
 
+<div id="choose" class="card">
+  <h2>What are you setting up?</h2>
+  <button id="mode-new" type="button">A new or reset base</button>
+  <button id="mode-existing" type="button" class="secondary">A base already in the Eufy app</button>
+</div>
+
+<div id="step-existing" class="card" style="display:none">
+  <h2>Connect your base</h2>
+  <p class="hint">The base stays on your Eufy account and the app keeps working. It needs a fixed IP address
+    (a DHCP reservation), set as <code>EUFY_BASE_IP</code>. You log in once with the account that owns the
+    base; your password is sent to Eufy only and is not saved. The base's volume is moved one step and back
+    to check that controls work.</p>
+  <label for="ex-serial">Base serial number (16 characters)</label>
+  <input id="ex-serial" autocomplete="off">
+  <label for="ex-email">Eufy email</label>
+  <input id="ex-email" autocomplete="username">
+  <label for="ex-password">Eufy password</label>
+  <input id="ex-password" type="password" autocomplete="current-password">
+  <label for="ex-country">Account country (two letters)</label>
+  <input id="ex-country" maxlength="2">
+  <div id="ex-captcha" style="display:none">
+    <img id="ex-captcha-img" alt="captcha">
+    <label for="ex-captcha-answer">Characters in the picture</label>
+    <input id="ex-captcha-answer" autocomplete="off">
+  </div>
+  <div id="ex-code" style="display:none">
+    <label for="ex-code-value">Code Eufy emailed you</label>
+    <input id="ex-code-value" autocomplete="one-time-code">
+  </div>
+  <button id="ex-btn">Connect</button>
+  <div id="ex-status" class="status"></div>
+</div>
+
 <ol class="steps" id="steps">
   <li id="pill-1" class="active">1 · Connect</li>
   <li id="pill-2">2 · Wi-Fi</li>
@@ -512,6 +545,68 @@ sockBtn.addEventListener('click', async () => {
     console.error(e);
   } finally {
     sockBtn.disabled = false;
+  }
+});
+
+// --- Branch: a base that is already set up in the Eufy app ----------------
+const exEl = (id) => document.getElementById(id);
+let captchaId = '';
+
+function chooseMode(existing) {
+  const ble = window.isSecureContext && navigator.bluetooth;
+  const show = (id, on, as = 'block') => { exEl(id).style.display = on ? as : 'none'; };
+  show('step-existing', existing);
+  show('steps', !existing, 'flex');
+  show('step-serial', !existing && ble);
+  show('unsupported', !existing && !ble);
+  show('ble-help', !existing && !ble);
+  exEl('mode-new').className = existing ? 'secondary' : '';
+  exEl('mode-existing').className = existing ? '' : 'secondary';
+  if (existing && !exEl('ex-country').value) exEl('ex-country').value = guessCountryCode();
+}
+exEl('mode-new').addEventListener('click', () => chooseMode(false));
+exEl('mode-existing').addEventListener('click', () => chooseMode(true));
+
+exEl('ex-btn').addEventListener('click', async () => {
+  const status = (msg, cls) => {
+    exEl('ex-status').textContent = msg;
+    exEl('ex-status').className = 'status' + (cls ? ' ' + cls : '');
+  };
+  exEl('ex-btn').disabled = true;
+  status('Finding the base, logging in and testing… this can take a minute or two.');
+  try {
+    const res = await getJson('/api/connect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        serial: exEl('ex-serial').value, email: exEl('ex-email').value.trim(),
+        password: exEl('ex-password').value, country: exEl('ex-country').value.trim(),
+        captcha_id: captchaId, captcha_answer: exEl('ex-captcha-answer').value.trim(),
+        verify_code: exEl('ex-code-value').value.trim(),
+      }),
+    });
+    captchaId = '';
+    exEl('ex-captcha').style.display = 'none';
+    exEl('ex-captcha-answer').value = '';
+    if (res.ok) {
+      exEl('ex-password').value = '';
+      exEl('ex-status').className = 'status ok';
+      exEl('ex-status').innerHTML = 'Connected, controls checked. Open the <a href="http://'
+        + location.hostname + ':' + Number(res.dashboard_port) + '/">dashboard</a>.';
+    } else if (res.need === 'captcha' && String(res.image).startsWith('data:image/')) {
+      captchaId = res.captcha_id;
+      exEl('ex-captcha-img').src = res.image;
+      exEl('ex-captcha').style.display = 'block';
+      status('Eufy wants a captcha. Type it and press Connect again.');
+    } else if (res.need === 'verify_code') {
+      exEl('ex-code').style.display = 'block';
+      status('Enter the emailed code and press Connect again.');
+    } else {
+      status(`Couldn't connect: ${res.error || 'unknown error'}`, 'err');
+    }
+  } catch (e) {
+    status(`Couldn't connect: ${e.message}`, 'err');
+  } finally {
+    exEl('ex-btn').disabled = false;
   }
 });
 </script>

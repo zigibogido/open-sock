@@ -1,3 +1,15 @@
+## LAN announce carries the p2p_did (checked offline)
+- `f1 41 00 14` body = DID prefix (8 bytes, offset 0) + number (uint32 BE, offset 8) + suffix (offset 12); matched against the real `get_p2p_connectinfo` reply in saved captures.
+- So `registry.derive_aes_key(serial, did)` can run from the LAN alone, with no cloud relay (not yet tried in code or live).
+- Verified offline: the key derived from that reply's serial + DID equals the real one in `work/secrets/env`, so an app-paired base needs only its serial (+ account id for writes).
+- Real account id sources seen in `work/`: app's own command JSON (originally hardcoded from it), Android bugreport log, and unencrypted inside phone->base LAN packets (`work/magisk/*.pcap`). Not seen sent by the base.
+- Source in the app (`s3/b.java` `n(hubSn)` in the jadx dex dump): `account_id` = the station's `member.admin_user_id`, else the logged-in `user_id`.
+- Confirmed: `user_id` in the saved login session (`work/secrets/eufy_cloud_session.json`) equals the account id in `work/secrets/env` (owner account; shared-member case untested).
+- Live fresh login: `scripts/eufy_login.py` (care-app `v3/passport/login_sec`) still gets an empty HTTP 403; `eufy-security-client` `HTTPApi` (country NZ, no saved session, no captcha) succeeded, `user_id` MATCH. Its station list returned 0, so `admin_user_id` is not available that way.
+- `scripts/eufy_account.py` (Python port of that library login, stdlib HTTP + `cryptography`) logs in live and returns the matching id. Captcha/2FA paths are only tested offline. Test: `tools/test_eufy_account.py`.
+- Built: wizard branch for app-paired bases (`scripts/setup/connect.py`, `POST /api/connect`; write check = volume one step and back, because brightness writes also set the unreadable auto flag). Offline tests only (`tools/test_connect_existing.py`); NOT run against a base.
+- `tools/test_sock_pairing.py` fails without this work too (AES key assert); not investigated.
+
 # Resume here -- handover, 2026-12-05
 
 **State: the self-hosted stack works end to end on one base.** Pairing through the wizard, adding the sock
