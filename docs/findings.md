@@ -2667,3 +2667,8 @@ Source: `hub_daemon.elf`; decompiles in `work/ghidra_out/sock_pass1.log`, `sock_
 - `FUN_00490f14` (`work/ghidra_out/sock_pass2.log`): each not-charging -> charging change (sock flag 1 or 2, from heartbeat/event reports) plays `/etc_ro/charge.wav` and switches the LED for 5 s (`g_sock_charge_led_back_time`).
 - No Mute, tones-bit (3516) or speaker-volume check on that call; the `i2scmd` level is hard-coded 0x9b. A rate-limit deadline (per-sock struct +0x116) is checked; where it is set is not traced.
 - So repeats mean the charge flag keeps dropping and returning. Why (contacts, full-battery top-up, sock/charger fault) is unknown.
+
+## BLE sniffer board: identified, plan for later (2026-12-08; nothing flashed yet)
+- Board: nice!nano-compatible nRF52840 clone, USB-C, no reset button. UF2 bootloader 0.6.0, Board-ID nRF52840-nicenano, SoftDevice S140 6.1.1.
+- Next: (1) copy `CURRENT.UF2` (if present) off the drive as a backup; (2) confirm two quick RST-GND touches bring the drive back; (3) put Nordic's nRF Sniffer **nRF52840 Dongle** hex in `work/sniffer/`; (4) convert to UF2 (family 0xADA52840) and check the written address range before flashing (expected to replace the SoftDevice, not the bootloader; unverified); (5) capture in Wireshark on a computer, saved under `work/`, starting before the sock connects (re-seat sock or power-cycle base).
+- Questions for the capture: is the base<->sock link encrypted; does it drop around each charge chime; what do the sock's charge reports look like.
