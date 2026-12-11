@@ -5,10 +5,6 @@ network**, without the official app: live heart rate, oxygen and wear state, his
 charts and base settings in a self-hosted web dashboard. Home Assistant integration is
 planned; today there is only an untested MQTT sketch.
 
-> **Safety recall:** eufy is [recalling some Smart Socks (T8340)](https://www.eufy.com/au/t8340-recall?lang=NZ)
-> because the sensor's top cover can detach and become a choking hazard. Check yours before
-> using it, with this project or the official app.
-
 **Why this exists:** eufy [has discontinued the Smart Sock](https://www.eufy.com/blogs/baby/eufy-smart-sock-discontinued-alternatives).
 It says the app and support continue for existing owners, but gives no end date, and the
 official way to use the sock depends on eufy's servers. This project keeps the hardware
@@ -25,10 +21,10 @@ Two ways to set it up:
 | Account | your Eufy account | a random one made up by the wizard |
 | Suits | trying it out, or running alongside the app | going without Eufy altogether |
 
-If you pair from scratch, it is recommended to block eufy's domains (for example with
-Pi-hole) or to keep the base on an [isolated network](docs/isolated-network.md). With DNS
-blocking alone the base still sends its serial number to a fixed IP address, which most
-people will not mind. See [Does the base need the internet?](#does-the-base-need-the-internet).
+If you pair from scratch, it is recommended to use the project's HTTP responders together
+with either Pi-hole or an [isolated network](docs/isolated-network.md). With DNS blocking
+alone the base still sends its serial number to a fixed IP address, which most people will
+not mind. See [Does the base need the internet?](#does-the-base-need-the-internet).
 
 Everything runs in one Docker container. It talks to the base over the same local UDP
 protocol (PPCS) the app uses, and for a new base it also does the Bluetooth pairing from
@@ -164,11 +160,21 @@ rather than yours. On an ordinary network some of its own traffic still goes out
 - about every 10 s it sends its serial number by UDP to a fixed IP address
   (`3.141.175.104:8006`). DNS blocking does not stop this; a firewall rule does.
 
-If you block the names (Pi-hole or similar), do it after pairing, and point
-`care-app.eufylife.com` at the host running the responders instead of just dropping it: a
-base that gets no answer to `check_hub` can stall. Section 12 of
-[`docs/isolated-network.md`](docs/isolated-network.md) covers this; the rest of that guide
-keeps the base fully offline.
+**Pi-hole with the responders** (not tested on an ordinary network yet):
+
+1. Make sure the base uses Pi-hole for DNS, and add a local DNS record pointing
+   `care-app.eufylife.com` at the host. The record applies to every device using that
+   Pi-hole, including phones running eufy apps.
+2. Before pairing or a factory reset, run `sudo tools/isolated/rig.sh responders` with
+   `HOST_IP` set to the host's address (see `rig.env.example`). It needs ports 80, 443 and
+   123 free, so it will not start on a host where Pi-hole's web page already uses 80 or 443.
+3. Once the base is paired, `sudo tools/isolated/rig.sh responders stop`. The base then
+   talks to the container, not to `care-app.eufylife.com`.
+
+The IP checks and NTP go to third parties and can be left alone. If you redirect those too,
+keep the responders running: the base repeats them each time it joins the network. Section
+12 of [`docs/isolated-network.md`](docs/isolated-network.md) has more; the rest of that
+guide keeps the base fully offline.
 
 ## Command-line tools
 
