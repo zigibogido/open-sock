@@ -1,34 +1,52 @@
 # open-sock
 
-Run the eufy Baby Smart Sock (T8340) and its base (T8351) **without the official
-app or Eufy's cloud**: pair a factory-reset base, add the sock, read live
-telemetry, and change base settings from a self-hosted web dashboard.
+Read and control a eufy Baby Smart Sock (T8340) and its base (T8351) **from your own
+network**, without the official app: live heart rate, oxygen and wear state, history
+charts and base settings in a self-hosted web dashboard. Home Assistant integration is
+planned; today there is only an untested MQTT sketch.
 
-Everything runs in one Docker container on your LAN. It pairs the base over
-Bluetooth from your browser, points the base at its own built-in stand-in for
-Eufy's cloud, then talks to the base over the same local UDP protocol (PPCS) the
-app uses.
+**Why this exists:** Eufy has said it no longer makes the Smart Sock, so its support will
+presumably end at some point, and the only official way to use one depends on Eufy's
+servers. This project is meant to keep the hardware useful if those servers go away, if
+support stops, or if you would rather not send your child's data to them.
 
-There is also a second mode, **now being tested**: keep the base on your Eufy
-account (the app keeps working) and add the local dashboard alongside it. See
-[below](#base-already-set-up-in-the-eufy-app-testing-underway).
+Two ways to set it up:
+
+| | [Keep your existing pairing](#base-already-set-up-in-the-eufy-app) | [Pair from scratch](#quick-start) |
+|---|---|---|
+| Base | stays as it is | factory-reset |
+| Official app | keeps working | no longer controls it |
+| Eufy's servers | one login to set up; the base keeps using them | replaced by a stand-in in the container |
+| Account | your Eufy account | a random one made up by the wizard |
+| Suits | trying it out, or running alongside the app | going without Eufy altogether |
+
+If you pair from scratch, **keep the base on an [isolated network](docs/isolated-network.md)**
+(recommended). On an ordinary network it still tries to contact Eufy. A DNS blocker such
+as Pi-hole only covers the names: the base also sends its serial number to a fixed IP
+address, which needs a firewall rule to stop. See
+[Does the base need the internet?](#does-the-base-need-the-internet).
+
+Everything runs in one Docker container. It talks to the base over the same local UDP
+protocol (PPCS) the app uses, and for a new base it also does the Bluetooth pairing from
+your browser.
+
+> This is an unofficial project, not affiliated with eufy or Anker, and not a medical
+> device. Do not rely on it, or on any consumer sock, to keep a child safe.
 
 ## Status
 
-- **Working end to end on one base:** pairing through the wizard (Wi-Fi scan,
-  credentials, registration), adding the sock, the dashboard (live telemetry,
-  history charts, brightness, speaker volume, working mode, voice-prompt toggles).
-  Also confirmed: running the base on a network with **no internet at all**.
-- **Testing underway (rc26):** connecting a base that is already set up in the
-  Eufy app. Passes offline tests; not yet confirmed on hardware.
-- **Fixed but not yet confirmed on hardware:** the heart-rate alert card.
-- **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`),
-  EU region. A second base is the real test of the per-device parts (the derived
-  identity and AES key). **Next:** final testing, a Home Assistant integration (the
-  MQTT bridge is only a sketch), and small web UI tidy-ups.
-- **With a reset-and-pair setup you lose** the official app and cloud control for a base paired this way
-  (its account is a random value the wizard makes up), plus OTA updates and the
-  settings the app keeps in Eufy's cloud (device name, time format and similar).
+- **Confirmed on hardware:** pairing from scratch through the wizard (isolated network),
+  adding the sock, connecting a base already set up in the Eufy app, finding the base on
+  the network without an address, the dashboard (telemetry, history, brightness, speaker
+  volume, working mode, voice-prompt toggles), and running with **no internet at all**.
+- **Not yet confirmed:** saving heart-rate alert limits from the dashboard; whether the
+  app's own alerts are unaffected while the dashboard runs alongside it; Eufy's captcha
+  and emailed-code login prompts; pairing from scratch on an ordinary (not isolated)
+  network.
+- **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`). A
+  second base would be the real test of the per-device parts.
+- **Pairing from scratch gives up** the official app, firmware updates and the settings
+  the app keeps in Eufy's cloud (device name, time format and similar).
 
 ## Requirements
 
@@ -69,7 +87,7 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
    `sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp`. Open the wizard by the
    host's LAN address, not `localhost`: the base is told to call back to that same address.
 2. **Base already in the Eufy app?** Skip to
-   [that section](#base-already-set-up-in-the-eufy-app-testing-underway). Otherwise
+   [that section](#base-already-set-up-in-the-eufy-app). Otherwise
    **factory-reset the base**, then open `https://<host>:8443` from a device with
    Bluetooth (accept the self-signed certificate warning; Web Bluetooth needs HTTPS).
 3. **Step 1:** scan the QR code on the base's underside or type its 16-character
@@ -84,7 +102,7 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
 The wizard saves the base's keys inside the container (`/data/active_base.json`), so
 no manual key extraction is needed.
 
-## Base already set up in the Eufy app (testing underway)
+## Base already set up in the Eufy app
 Keeps the base on your account, so the Eufy app carries on working. No reset or Bluetooth.
 
 1. Make sure the firewall rule from step 1 above is in place, and that the host is on the same
@@ -96,16 +114,17 @@ Keeps the base on your account, so the Eufy app carries on working. No reset or 
 4. The base's volume is moved one step and back, silently, to prove controls work. Nothing is
    saved unless that succeeds; the password is never saved.
 
-Not yet confirmed on hardware: the whole flow, whether the dashboard and app interfere with
-each other (check that app alerts still arrive), and Eufy's captcha / emailed-code prompts.
-Do not rely on this setup for monitoring until you have checked those.
+Confirmed on one base. Not yet checked: that the app's alerts still arrive while the
+dashboard is running, and Eufy's captcha and emailed-code prompts. Check your alerts
+before relying on this setup.
 
 ## Dashboard
 
-Live sock telemetry (heart rate, SpO2, wear, battery, movement, sleep), history
-charts (1 h to 7 d), and controls for brightness, speaker volume (with the preview
-tone), working mode (standard or mute), heart-rate alert thresholds, base
-voice-prompt toggles and the movement threshold. An experimental, untested MQTT
+Tiles for the latest reading (heart rate, SpO2, sock state, battery, signal), history
+charts (1 h to 7 d) with a sock-state strip, and controls for brightness, speaker volume
+(with the preview tone), working mode (standard or mute), heart-rate alert limits, base
+voice-prompt toggles and the movement threshold. Raw samples are kept for 30 days,
+including charge and sleep fields that are not charted yet. An experimental, untested MQTT
 bridge for Home Assistant exists (`EUFY_MQTT_HOST`; read-only sketch, see
 `scripts/ha/mqtt_bridge.py`).
 
@@ -131,12 +150,20 @@ your LAN or behind an authenticating reverse proxy.
 
 ## Does the base need the internet?
 
-For day-to-day use, no. For pairing, the base's first few calls (the factory-reset
-unbind, `check_hub`, public-IP checks, NTP) go to **Eufy's real servers** on a normal
-LAN, before the wizard's address takes effect, which sends its serial once. After
-that it only talks to the container. To keep it fully dark, put the base on its own
-isolated network and answer those calls locally: see
-[`docs/isolated-network.md`](docs/isolated-network.md).
+For day-to-day use, no. A base you kept on your Eufy account carries on as before.
+
+A base paired from scratch registers with the container instead, but on an ordinary
+network some of its own traffic still goes out:
+
+- when it joins the network (and at factory reset) it calls Eufy's real servers
+  (`unbind`, `check_hub`, public-IP checks, NTP) with its serial number;
+- it sends its serial number by UDP to a fixed IP address (`3.141.175.104:8006`) about
+  every 10 s. DNS blocking cannot stop this.
+
+Blocking those names alone can stall setup, because the base waits for an answer to
+`check_hub`. To keep it dark, put it on an isolated network and answer the calls locally:
+see [`docs/isolated-network.md`](docs/isolated-network.md). If Eufy's servers are gone but
+you want the base on your normal network, section 12 of that guide covers it.
 
 ## Command-line tools
 
@@ -175,14 +202,15 @@ command catalogue: [`docs/commands.md`](docs/commands.md).
 
 ## Enhancements
 
-Built and confirmed on hardware (rc21 to rc25, see `docs/findings.md`): settings that no
-longer need several clicks (connect retry and verified writes), faster sock pairing (one
-session, no fixed 30 s listens), working mode merged with the base prompts (Mute shows
-them off and locked), the wizard link shown only when no base is paired or answering, a
-busy overlay while settings are sent, and Bluetooth troubleshooting help in the wizard.
+Recent work (details in `docs/findings.md`): settings that apply on the first click,
+automatic discovery of the base, sock-state strip and extra stored fields, pairing that
+waits for the base's answer, and one command (`tools/isolated/rig.sh pair`) to prepare the
+isolated network before pairing.
 
 Not built yet:
 
+- **Home Assistant integration** (the MQTT bridge is only an untested sketch).
+- **A nightly summary** of each sleep, kept longer than the raw samples.
 - **Pair a second sock**, in the first-time workflow and from an "Add sock" button on the
   dashboard that runs the same workflow. Limit to two socks. The firmware supports channels
   44 and 45; the dashboard currently reads and writes only the first sock's rows.
