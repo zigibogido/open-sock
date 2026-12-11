@@ -41,6 +41,7 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 ## New-base pairing stalls after check_hub, no call to as_domain (2026-12-11, FIXED in rc34)
 - Capture `work/pair.pcap` (`tools/summarize_base_pcap.py`): join, IP check, check_hub answered 20003, then only IP-check lookups; never a SYN to :8080. So not the firewall or `EUFY_CLOUD_DOMAIN`. Serial matches. Pairing run from a phone.
 - Hypothesis: `pairing.js` wrote msg 5 without response and disconnected at once, so it was lost. Now paced, stays connected up to 120 s and logs the base's replies (rc34). The base replies msg 5 with one byte: 0/1 success, 0xff failure (`ble_hub_bind`). Confirmed live: rc34 paired first time, replies msg_id 1-4 then msg 5 status 254 (pairing and sock add worked).
+- 254 (`0xfe`) is `ble_app_rcv`'s immediate receipt for msg 5 (also msg 4 while a bind is running); the result (0/1/0xff) follows from the `ble_hub_bind` thread. rc34 stopped at the receipt; rc35 waits for the result (not seen live yet).
 - Open: the sock add needed several attempts right after pairing; cause unknown.
 
 ## Back-to-back sessions: leftover packets ate the handshake tries (rc32, 2026-12-11)

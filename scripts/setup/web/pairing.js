@@ -354,15 +354,16 @@ async function scanWifi(handle, countryCode, { timeoutMs = 20000, idleMs = 4000,
 
 // Phase 3: everything after the person has picked (or typed) an SSID and
 // entered its password.
-// The base answers msg 5 with one status byte once it has tried to register (ble_hub_bind in the
-// firmware): 0 or 1 is success, 0xff is failure (including a wrong serial or a missing field).
-// 254 came back on a pairing that worked (live, 2026-12-11).
+// Replies are one status byte. For msg 5 the base first answers 0xfe at once ("received", then it
+// registers in the background) and sends the result when done: 0 or 1 success, 0xff failure
+// (including a wrong serial or a missing field). From ble_app_rcv / ble_hub_bind in the firmware.
+const STATUS_RECEIVED = 254;
 const BIND_STATUS = { 0: 'registered', 1: 'registered, server address changed',
-                      254: 'registered (app binding returned a non-zero code)', 255: 'FAILED' };
+                      254: 'received, registering', 255: 'FAILED' };
 
 // Log whatever the base says back, without values that could identify anyone: the message id, and
 // for JSON bodies the key names and any numbers.
-// Stops early once the bind status arrives.
+// Stops early once the bind result arrives.
 async function logReplies(session, queue, onStep, listenMs) {
   const deadline = Date.now() + listenMs;
   let count = 0;
@@ -376,9 +377,12 @@ async function logReplies(session, queue, onStep, listenMs) {
       let done = false;
       try {
         const plain = await session.decrypt(body);
-        if (msgId === MSG_DOMAIN && plain.length === 1) {
-          detail = `status ${plain[0]}: ${BIND_STATUS[plain[0]] || 'unknown'}`;
-          done = true;
+        if (plain.length === 1) {
+          detail = `status ${plain[0]}`;
+          if (msgId === MSG_DOMAIN) {
+            detail += `: ${BIND_STATUS[plain[0]] || 'unknown'}`;
+            done = plain[0] !== STATUS_RECEIVED;
+          }
         } else {
           detail = Object.entries(JSON.parse(new TextDecoder().decode(plain)))
             .map(([k, v]) => (typeof v === 'number' ? `${k}=${v}` : k)).join(', ');
