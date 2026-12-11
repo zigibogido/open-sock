@@ -45,7 +45,7 @@ account (the app keeps working) and add the local dashboard alongside it. See
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc30   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc31   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
@@ -59,8 +59,9 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
 
 1. **Allow the base's replies through your firewall.** The base answers from a
    *different* UDP port than the one it was sent to, which a stateful firewall
-   drops. Allow UDP from the base's IP to `EUFY_LOCAL_PORT` (set to `32109`), e.g.
-   `sudo ufw allow in from <base-ip> to any port 32109 proto udp`.
+   drops. Allow UDP from your LAN to `EUFY_LOCAL_PORT` (set to `32109`), e.g.
+   `sudo ufw allow in from 192.168.1.0/24 to any port 32109 proto udp` (use your
+   own subnet). The base is then found by a LAN broadcast; there is no address to set.
 2. **Base already in the Eufy app?** Skip to
    [that section](#base-already-set-up-in-the-eufy-app-testing-underway). Otherwise
    **factory-reset the base**, then open `https://<host>:8443` from a device with
@@ -80,8 +81,8 @@ no manual key extraction is needed.
 ## Base already set up in the Eufy app (testing underway)
 Keeps the base on your account, so the Eufy app carries on working. No reset or Bluetooth.
 
-1. Give the base a fixed IP (DHCP reservation), set `EUFY_BASE_IP` to it, and make sure the
-   firewall rule from step 1 above is in place. Leave `EUFY_AES_KEY` and `EUFY_ACCOUNT_ID` unset.
+1. Make sure the firewall rule from step 1 above is in place, and that the host is on the same
+   network as the base. Leave `EUFY_AES_KEY` and `EUFY_ACCOUNT_ID` unset.
 2. Open `https://<host>:8443` and choose **A base already in the Eufy app**.
 3. Enter the base's 16-character serial, and the email, password and country of the account
    that **owns** the base (a shared family member's login will not work). The host needs internet
@@ -108,7 +109,7 @@ All optional, set in `.env`:
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `EUFY_BASE_IP` | `10.10.10.10` | the base's address on your network (**set this**) |
+| `EUFY_BASE_IP` | unset (found by LAN broadcast) | the base's address; set it if the base is on another subnet, or you have more than one |
 | `EUFY_LOCAL_PORT` | `0` (random); `.env.example` sets `32109` | fixed local UDP port, needed if a firewall must allow the base's replies |
 | `EUFY_PORT` / `EUFY_BIND_HOST` | `8420` / `0.0.0.0` (`.env.example` sets `127.0.0.1`) | dashboard and API port and bind address |
 | `EUFY_API_TOKEN` | empty | optional bearer token for the API |

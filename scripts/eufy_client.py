@@ -32,7 +32,11 @@ import os as _os
 _ENV_KEY = _os.environ.get("EUFY_AES_KEY") or ''
 _ENV_ACCOUNT = _os.environ.get("EUFY_ACCOUNT_ID") or ''
 BROADCAST_PORT = 32108
-BASE_IP = _os.environ.get('EUFY_BASE_IP', '10.10.10.10')
+BASE_IP = _os.environ.get('EUFY_BASE_IP') or ''   # empty: find the base on the LAN
+# Searched when EUFY_BASE_IP is unset: the isolated rig's reserved address (its AP is
+# usually not the interface a broadcast leaves by), then a LAN broadcast, which the
+# base answers (checked live 2026-12-11).
+DEFAULT_TARGETS = ('10.10.10.10', '255.255.255.255')
 # Written by setup/setup_server.py's _handle_pair_complete once a pairing
 # finishes -- see registry.py's derive_aes_key(). Shared with it via this
 # same path so a container restart isn't needed to pick up a fresh pairing.
@@ -228,20 +232,36 @@ def parse_did(announce: bytes) -> str:
     return f'{text(announce[4:12])}-{number:06d}-{text(announce[16:24])}'
 
 
+def _lan_search(s, base_ip: str) -> None:
+    """Send the LAN search to base_ip, or to DEFAULT_TARGETS if it is empty."""
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    for target in (base_ip,) if base_ip else DEFAULT_TARGETS:
+        try:
+            s.sendto(bytes.fromhex('f1300000'), (target, BROADCAST_PORT))
+        except OSError:  # no route to one target must not stop the others
+            pass
+
+
+def _not_found(base_ip: str) -> str:
+    where = f'at {base_ip} -- check EUFY_BASE_IP and' if base_ip else \
+        'on the network -- set EUFY_BASE_IP to its address, or check'
+    return f'no reply from a base {where} the firewall'
+
+
 def read_did(base_ip: str = BASE_IP) -> str:
     """Ask the base for its P2P id. Needs no credentials."""
     with lan_lock(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
         s.settimeout(1)
         for _ in range(6):
-            s.sendto(bytes.fromhex('f1300000'), (base_ip, BROADCAST_PORT))
+            _lan_search(s, base_ip)
             try:
                 data, _ = s.recvfrom(2048)
             except socket.timeout:
                 continue
             if data[:2] == b'\xf1\x41':
                 return parse_did(data)
-    raise EufyBaseError(f'no reply from a base at {base_ip} -- check EUFY_BASE_IP and the firewall')
+    raise EufyBaseError(_not_found(base_ip))
 
 
 class EufyBaseSession:
@@ -295,12 +315,11 @@ class EufyBaseSession:
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
         self.sock = s
 
-        discovery_pkt = bytes.fromhex('f1300000')
         s.settimeout(1)
         base_addr = None
         announce_body = None
         for _ in range(6):
-            s.sendto(discovery_pkt, (self.base_ip, BROADCAST_PORT))
+            _lan_search(s, self.base_ip)
             try:
                 data, addr = s.recvfrom(2048)
                 if data[:2] == b'\xf1\x41':
@@ -311,7 +330,7 @@ class EufyBaseSession:
                 pass
         if base_addr is None:
             self.close()
-            raise EufyBaseError('no announce (f1 41) received -- base unreachable?')
+            raise EufyBaseError(_not_found(self.base_ip))
         self.base_addr = base_addr
 
         for _ in range(4):

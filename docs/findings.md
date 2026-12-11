@@ -33,6 +33,11 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - Before the test the base held `220-220-80-80,90-90,0-0` (high warning 220), so the bad 2026-12-05 write was no longer in effect. Last set from the app: 40-180.
 - Dashboard now always sends `hr_advance_enable:1` and its checkbox is gone (at 0 the firmware judges HR against forced 220/60, ignoring the chosen thresholds). Not yet run live.
 
+## Finding the base without EUFY_BASE_IP (rc31, 2026-12-11)
+- The base answers the LAN search `f1 30 00 00` sent to `255.255.255.255:32108` with its `f1 41` announce (live, normal Wi-Fi). Probe: `tools/find_base.py`.
+- With `EUFY_BASE_IP` unset, eufy_client searches 10.10.10.10 (isolated rig) and the broadcast; the first responder wins, so set the variable with more than one base. Replies to a broadcast need a firewall rule for the LAN subnet.
+- `standalone_client.py` and the tools built on it still default to 10.10.10.10.
+
 ## History: extra columns and dashboard charts (rc29, 2026-12-11)
 - `samples` now also stores `charge, wear_val, wear_threshold, signal_quality, cur_sleep_start/end/duration` (added by ALTER TABLE; older rows are NULL). Raw rows are still pruned after 30 days.
 - Later, after a few nights: check what `wear_val`/sleep fields hold and what wear 16/18 mean, then a per-night summary table written before pruning.
