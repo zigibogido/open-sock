@@ -31,7 +31,7 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - Readback matches the firmware clamp: dangerous limits widen to include the warning limits and the app never narrows them (80/220 + app 70-250 -> `250-250-70-70`; then app 40-180 -> `250-180-40-40`). With `oxy_advance_enable:0`, `o2_dangerous_down` is stored as 80.
 - The app's "heart rate out of range" switch is only cmd 3516 `tones_pushes` bits 0x03 (5143 on, 5140 off); it sends no 3519.
 - Before the test the base held `220-220-80-80,90-90,0-0` (high warning 220), so the bad 2026-12-05 write was no longer in effect. Last set from the app: 40-180.
-- Dashboard now always sends `hr_advance_enable:1` and its checkbox is gone (at 0 the firmware judges HR against forced 220/60, ignoring the chosen thresholds). Not yet run live.
+- Dashboard now always sends `hr_advance_enable:1` and its checkbox is gone (at 0 the firmware judges HR against forced 220/60, ignoring the chosen thresholds). Confirmed live 2026-12-11: dashboard 80-220 -> 60-240 read back `240-240-60-60,90-80,1-0`.
 
 ## Finding the base without EUFY_BASE_IP (rc31, 2026-12-11)
 - The base answers the LAN search `f1 30 00 00` sent to `255.255.255.255:32108` with its `f1 41` announce (live, normal Wi-Fi). Probe: `tools/find_base.py`.
