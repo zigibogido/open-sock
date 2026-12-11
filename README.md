@@ -39,10 +39,11 @@ your browser.
   adding the sock, connecting a base already set up in the Eufy app, finding the base on
   the network without an address, the dashboard (telemetry, history, brightness, speaker
   volume, working mode, voice-prompt toggles), and running with **no internet at all**.
-- **Not yet confirmed:** saving heart-rate alert limits from the dashboard; whether the
-  app's own alerts are unaffected while the dashboard runs alongside it; Eufy's captcha
-  and emailed-code login prompts; pairing from scratch on an ordinary (not isolated)
-  network.
+- **Outstanding:**
+  - pairing a sock from the dashboard, for when it was skipped during the base's first
+    setup (not built);
+  - changing the oxygen alert limits and confirming that the base actually alerts on them
+    (the official app has no control for this; not yet tested).
 - **Tested on:** one T8351 base, one T8340 sock, one firmware (main `2.1.2.5s_0.1`). A
   second base would be the real test of the per-device parts.
 - **Pairing from scratch gives up** the official app, firmware updates and the settings
