@@ -354,6 +354,35 @@ function addNetworkMessage(text) {
   networksEl.appendChild(li);
 }
 
+function showNetworks(results) {
+  networksEl.innerHTML = '';
+  for (const net of results) {
+    const li = document.createElement('li');
+    li.textContent = net.ssid;
+    const meta = document.createElement('div');
+    meta.className = 'net-meta';
+    meta.textContent = `${net.security}, signal ${net.rssi}`;
+    li.appendChild(meta);
+    li.addEventListener('click', () => pickNetwork(net, results));
+    networksEl.appendChild(li);
+  }
+}
+
+// Collapse the list once one is chosen, so the password field is right there.
+function pickNetwork(net, results) {
+  document.getElementById('ssid').value = net.ssid;
+  networksEl.innerHTML = '';
+  const li = document.createElement('li');
+  li.textContent = `Selected: ${net.ssid}`;
+  const meta = document.createElement('div');
+  meta.className = 'net-meta';
+  meta.textContent = `Tap to show all ${results.length} networks again`;
+  li.appendChild(meta);
+  li.addEventListener('click', () => showNetworks(results));
+  networksEl.appendChild(li);
+  document.getElementById('psk').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
 document.getElementById('scan-btn').addEventListener('click', async () => {
   const btn = document.getElementById('scan-btn');
   errorEl.textContent = '';
@@ -370,16 +399,7 @@ document.getElementById('scan-btn').addEventListener('click', async () => {
         : 'The base did not answer the scan -- try again, or type your network name below.');
       return;
     }
-    for (const net of results) {
-      const li = document.createElement('li');
-      li.textContent = net.ssid;
-      const meta = document.createElement('div');
-      meta.className = 'net-meta';
-      meta.textContent = `${net.security}, signal ${net.rssi}`;
-      li.appendChild(meta);
-      li.addEventListener('click', () => { document.getElementById('ssid').value = net.ssid; });
-      networksEl.appendChild(li);
-    }
+    showNetworks(results);
   } catch (e) {
     networksEl.innerHTML = '';
     errorEl.textContent = `Scan failed: ${e.message} -- you can still type your network name below.`;

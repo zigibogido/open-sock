@@ -45,7 +45,7 @@ account (the app keeps working) and add the local dashboard alongside it. See
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc35   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc36   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
