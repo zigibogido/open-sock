@@ -265,7 +265,16 @@ All in `tools/isolated/`, run from the checkout with `sudo`. Defaults are the re
 (`AP=wlp2s0`, `BASE=10.10.10.10`, `HOST_IP=10.10.10.1`); for another rig copy `rig.env.example`
 to `rig.env` (gitignored) and edit it. `DRY_RUN=1` prints what a script would do.
 
-**Pairing mode** (before pairing a base or after a factory reset):
+**One command** (before pairing a base or after a factory reset):
+```bash
+sudo tools/isolated/rig.sh pair     # firewall, NTP and IP-echo responders, pairing mode
+# factory-reset the base, run the wizard, wait for "setup successful"
+sudo tools/isolated/rig.sh unpair
+```
+Responders it starts do not survive a reboot (use the systemd units below for that). Do not use it
+where the host shares your normal network (it adds the final DROP): use `pair-setup.sh` there.
+
+**Pairing mode only**:
 ```bash
 sudo tools/isolated/pair-setup.sh        # 443 rules + ufw 9443 + throwaway cert + care-app responder
 # factory-reset the base, run the wizard, wait for "setup successful"

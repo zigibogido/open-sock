@@ -8,7 +8,9 @@
 #   responders [stop] no isolation: run the IP-echo (:80), NTP (:123) and care-app (:443)
 #                      responders directly on HOST_IP, for when Eufy's servers are gone but the
 #                      base may stay on a normal network (docs/isolated-network.md section 12)
-#   (pairing mode is separate: pair-setup.sh / pair-teardown.sh)
+#   rig.sh pair        everything before pairing a base, in one go: "up", the NTP and IP-echo
+#                      responders (only those not already listening), then pair-setup.sh
+#   rig.sh unpair      pairing mode off again (pair-teardown.sh); the responders stay running
 #
 # Settings: environment, /etc/open-sock-isolated.env or tools/isolated/rig.env (see rig.env.example):
 # AP (interface), BASE (the base's reserved IP), HOST_IP (the AP-side address). Defaults = the owner's rig.
@@ -107,8 +109,26 @@ cmd_responders_stop() {
   run rm -f "$RUN_DIR/care_tls.log"; run rm -rf "$STATE"; echo "deleted the responder log and certificate"
 }
 
+# Is anything listening? $1 = t (tcp) or u (udp), $2 = port
+listening() { ss -H -ln"$1" "sport = :$2" 2>/dev/null | grep -q .; }
+cmd_pair() {
+  [ "${DRY_RUN:-0}" = 1 ] || [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+  echo "== firewall";   cmd_up
+  echo "== responders"; run install -d -m 700 "$RUN_DIR"
+  if listening t "$IPECHO_PORT"; then echo "ok      ip-echo already listening on :$IPECHO_PORT"
+  else start_bg ipecho python3 "$HERE/ipecho_responder.py" --bind "$HOST_IP" --port "$IPECHO_PORT"; fi
+  if listening u 123; then echo "ok      ntp already listening on udp :123"
+  else start_bg ntp python3 "$HERE/ntp_responder.py" --bind "$HOST_IP"; fi
+  if [ "${DRY_RUN:-0}" != 1 ]; then sleep 1
+    listening t "$IPECHO_PORT" || { echo "FAIL ip-echo is not listening on :$IPECHO_PORT" >&2; exit 1; }
+    listening u 123 || { echo "FAIL ntp is not listening on udp :123" >&2; exit 1; }
+    listening t "$CLOUD_PORT" || echo "WARN nothing on :$CLOUD_PORT -- is the open-sock container running?"
+  fi
+  echo "== pairing mode"; "$HERE/pair-setup.sh"
+}
+
 case "${1:-}" in
-  status) cmd_status;; up) cmd_up;;
+  status) cmd_status;; up) cmd_up;; pair) cmd_pair;; unpair) exec "$HERE/pair-teardown.sh";;
   responders) if [ "${2:-}" = stop ]; then cmd_responders_stop; else cmd_responders; fi;;
   *) sed -n '2,18p' "$0"; exit 2;;
 esac
