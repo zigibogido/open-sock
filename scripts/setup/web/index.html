@@ -23,11 +23,14 @@
     base; your password is sent to Eufy only and is not saved. The base's volume is moved one step and back
     to check that controls work.</p>
   <label for="ex-serial">Base serial number (16 characters)</label>
-  <input id="ex-serial" autocomplete="off">
+  <input id="ex-serial" maxlength="16" autocomplete="off">
   <label for="ex-email">Eufy email</label>
   <input id="ex-email" autocomplete="username">
   <label for="ex-password">Eufy password</label>
-  <input id="ex-password" type="password" autocomplete="current-password">
+  <div class="input-row">
+    <input id="ex-password" type="password" autocomplete="current-password">
+    <button id="ex-password-toggle" type="button" class="secondary" aria-pressed="false" aria-label="Show password">Show</button>
+  </div>
   <label for="ex-country">Account country (two letters)</label>
   <input id="ex-country" maxlength="2">
   <div id="ex-captcha" style="display:none">
@@ -41,6 +44,7 @@
   </div>
   <button id="ex-btn">Connect</button>
   <div id="ex-status" class="status"></div>
+  <ol id="ex-log" class="help-list" aria-live="polite"></ol>
 </div>
 
 <ol class="steps" id="steps">
@@ -386,16 +390,18 @@ document.getElementById('scan-btn').addEventListener('click', async () => {
   }
 });
 
-// Show/hide the Wi-Fi password.
-document.getElementById('psk-toggle').addEventListener('click', () => {
-  const psk = document.getElementById('psk');
-  const btn = document.getElementById('psk-toggle');
-  const show = psk.type === 'password';
-  psk.type = show ? 'text' : 'password';
-  btn.textContent = show ? 'Hide' : 'Show';
-  btn.setAttribute('aria-pressed', String(show));
-  btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
-});
+// Show/hide the password fields.
+for (const [inputId, btnId] of [['psk', 'psk-toggle'], ['ex-password', 'ex-password-toggle']]) {
+  const btn = document.getElementById(btnId);
+  btn.addEventListener('click', () => {
+    const input = document.getElementById(inputId);
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    btn.textContent = show ? 'Hide' : 'Show';
+    btn.setAttribute('aria-pressed', String(show));
+    btn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+  });
+}
 
 document.getElementById('pair-btn').addEventListener('click', async () => {
   const pairBtn = document.getElementById('pair-btn');
@@ -573,7 +579,24 @@ exEl('ex-btn').addEventListener('click', async () => {
     exEl('ex-status').className = 'status' + (cls ? ' ' + cls : '');
   };
   exEl('ex-btn').disabled = true;
-  status('Finding the base, logging in and testing… this can take a minute or two.');
+  status('Connecting… this can take a few minutes.');
+  exEl('ex-log').textContent = '';
+  const started = Date.now();
+  const seen = [];  // [step, seconds since start when first seen]
+  const showProgress = async () => {
+    try {
+      const { steps } = await getJson('/api/connect/progress');
+      const secs = Math.round((Date.now() - started) / 1000);
+      steps.slice(seen.length).forEach(step => seen.push([step, secs]));
+      exEl('ex-log').replaceChildren(...seen.map(([step, at]) => {
+        const li = document.createElement('li');
+        li.textContent = `${step} (${at}s)`;
+        return li;
+      }));
+      if (exEl('ex-btn').disabled) status(`Connecting… ${secs}s so far. This can take a few minutes.`);
+    } catch (e) { /* progress is cosmetic: the POST reports the real outcome */ }
+  };
+  const poll = setInterval(showProgress, 1000);
   try {
     const res = await getJson('/api/connect', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -606,7 +629,9 @@ exEl('ex-btn').addEventListener('click', async () => {
   } catch (e) {
     status(`Couldn't connect: ${e.message}`, 'err');
   } finally {
+    clearInterval(poll);
     exEl('ex-btn').disabled = false;
+    showProgress();  // pick up the last step, so a failure shows where it stopped
   }
 });
 </script>

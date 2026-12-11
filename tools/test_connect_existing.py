@@ -82,6 +82,11 @@ def post(body):
 form = {'serial': 'TESTSERIAL000000', 'email': 'someone', 'password': 'secretpw', 'country': 'NZ'}
 state['accept'] = True
 assert post(form)['ok'] is True
+h = http.client.HTTPConnection('127.0.0.1', httpd.server_address[1], timeout=10)
+h.request('GET', '/api/connect/progress')
+steps = json.load(h.getresponse())['steps']
+assert len(steps) == 7 and steps[0].startswith('Looking') and steps[-1].startswith('Test write applied')
+assert not any(s in ' '.join(steps) for s in ('secretpw', 'testaccount', 'TESTSERIAL', 'L000000'))
 assert post({**form, 'password': ''})['ok'] is False
 
 

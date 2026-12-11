@@ -24,17 +24,20 @@ def _save(path: Path, text: str) -> None:
     os.replace(tmp, path)
 
 
-def _check_write() -> None:
+def _check_write(progress) -> None:
     """Move the volume one step and put it back (silent). An account id the
     base does not accept is ignored, so only a changed readback proves it."""
+    progress('Settings read. Reading the current volume')
     volume = eufy_client.read_volume()
     probe = volume - 1 if volume > 1 else volume + 1
+    progress(f'Test write: moving the volume from {volume} to {probe}')
     try:
         eufy_client.write_volume(probe, play_tone=False)
     except eufy_client.EufyBaseError as e:
         raise ConnectError(
             'the base answers but ignored a test write. Log in with the account that '
             f'owns the base (not a shared family member). Detail: {e}') from None
+    progress(f'Test write applied. Restoring volume {volume}')
     try:
         eufy_client.write_volume(volume, play_tone=False)
     except eufy_client.EufyBaseError:
@@ -44,7 +47,8 @@ def _check_write() -> None:
 
 
 def connect(serial: str, email: str, password: str, country: str, path: str,
-            lan_lock, captcha=None, verify_code=None) -> None:
+            lan_lock, captcha=None, verify_code=None,
+            progress=lambda message: None) -> None:
     serial = serial.strip().upper()
     if not re.fullmatch(r'[A-Z0-9]{16}', serial):
         raise ConnectError('the serial number is 16 letters and digits')
@@ -52,24 +56,28 @@ def connect(serial: str, email: str, password: str, country: str, path: str,
         raise ConnectError('EUFY_AES_KEY / EUFY_ACCOUNT_ID are set and would override this; '
                            'remove them and restart')
     # LAN first: no point asking Eufy for anything if the base is not there.
+    progress('Looking for the base on the network')
     with lan_lock:
         did = eufy_client.read_did()
+    progress('Base found. Logging in to Eufy')
     account = eufy_account.fetch_account_id(email, password, country, captcha, verify_code)
     credentials = {'station_sn': serial, 'account_id': account,
                    'aes_key': registry.derive_aes_key(serial, did)}
 
     target = Path(path)
+    progress('Logged in. Waiting for any other base traffic to finish')
     with lan_lock:  # also keeps the history sampler out while the file is unproven
         previous = target.read_text() if target.exists() else None
         _save(target, json.dumps(credentials))
         ok = False
         try:
+            progress('Reading the base settings (retries if the reply is incomplete)')
             try:
                 eufy_client.read_params()
             except eufy_client.EufyBaseError as e:
                 raise ConnectError('could not read the base. Check the serial number. '
                                    f'Detail: {e}') from None
-            _check_write()
+            _check_write(progress)
             ok = True
         finally:
             if not ok:

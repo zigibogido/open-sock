@@ -317,8 +317,6 @@
       <input type="number" id="hr_dangerous_down" value="100"><input type="number" id="hr_dangerous_up" value="250"></div>
     <div class="row"><label>SpO2 warning / danger (low)</label>
       <input type="number" id="o2_warning_down" value="80"><input type="number" id="o2_dangerous_down" value="90"></div>
-    <div class="checkbox-row"><input type="checkbox" id="hr_advance_enable" checked>
-      <label style="min-width:auto;">HR alerts enabled</label></div>
     <div class="checkbox-row"><input type="checkbox" id="oxy_advance_enable" checked>
       <label style="min-width:auto;">SpO2 alerts enabled</label></div>
     </details>
@@ -455,7 +453,8 @@ async function setMovement() {
 async function setAlerts() {
   const g = id => parseInt(document.getElementById(id).value, 10);
   const payload = {
-    hr_advance_enable: document.getElementById('hr_advance_enable').checked ? 1 : 0,
+    // Always 1, as the app sends it: at 0 the base ignores the chosen limits (docs/findings.md).
+    hr_advance_enable: 1,
     oxy_advance_enable: document.getElementById('oxy_advance_enable').checked ? 1 : 0,
     hr_warning_down: g('hr_warning_down'), hr_warning_up: g('hr_warning_up'),
     hr_dangerous_down: g('hr_dangerous_down'), hr_dangerous_up: g('hr_dangerous_up'),
@@ -599,14 +598,13 @@ async function loadCurrentSettings() {
       const [hrPart, o2Part, flagsPart] = packed.split(',');
       const [hrDangerUp, hrWarnUp, hrWarnDown, hrDangerDown] = hrPart.split('-').map(Number);
       const [o2WarnDown, o2DangerDown] = o2Part.split('-').map(Number);
-      const [hrEnable, oxyEnable] = flagsPart.split('-').map(Number);
+      const [, oxyEnable] = flagsPart.split('-').map(Number);
       setSelectValue('hr_warning_up', hrWarnUp);
       document.getElementById('hr_dangerous_up').value = hrDangerUp;
       setSelectValue('hr_warning_down', hrWarnDown);
       document.getElementById('hr_dangerous_down').value = hrDangerDown;
       document.getElementById('o2_warning_down').value = o2WarnDown;
       document.getElementById('o2_dangerous_down').value = o2DangerDown;
-      document.getElementById('hr_advance_enable').checked = !!hrEnable;
       document.getElementById('oxy_advance_enable').checked = !!oxyEnable;
       markLoaded('card-alerts');
     } else {

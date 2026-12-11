@@ -46,6 +46,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._handle_base_status()
         if self.path == '/api/sock/status':
             return self._handle_sock_status()
+        if self.path == '/api/connect/progress':
+            return self._send_json(200, {'steps': self.connect_progress})
         rel = self.path.lstrip('/') or 'index.html'
         target = (WEB_DIR / rel).resolve()
         if WEB_DIR.resolve() not in target.parents and target != WEB_DIR.resolve():
@@ -187,6 +189,8 @@ class Handler(BaseHTTPRequestHandler):
         except eufy_client.EufyBaseError as e:
             return self._send_json(200, {'ok': True, 'connected': False, 'detail': str(e)})
 
+    connect_progress = []  # stages of the latest connect attempt, no secrets
+
     def _handle_connect(self):
         """Adopt a base already set up in the Eufy app (setup/connect.py).
         The password is used for one login and never stored or logged."""
@@ -203,8 +207,9 @@ class Handler(BaseHTTPRequestHandler):
         captcha = None
         if body.get('captcha_id') and body.get('captcha_answer'):
             captcha = (str(body['captcha_id']), str(body['captcha_answer']))
+        steps = Handler.connect_progress = []
         try:
-            connect.connect(path=CREDENTIALS_PATH, lan_lock=lan_server._lock, captcha=captcha,
+            connect.connect(progress=steps.append, path=CREDENTIALS_PATH, lan_lock=lan_server._lock, captcha=captcha,
                             verify_code=str(body.get('verify_code') or '') or None, **fields)
         except eufy_account.CaptchaRequired as e:
             return self._send_json(200, {'ok': False, 'need': 'captcha',

@@ -25,8 +25,13 @@ toggling a prompt five times: (a) `docker logs open-sock --since 10m 2>&1 | grep
 (b) the dump rows for param 3516/3520 with their `dev_type`; (c) the session gap test. (b) and (c) are both in `tools/diag_prompts.py` (read-only): `docker exec -i open-sock python3 - < tools/diag_prompts.py`. Suspects left:
 the sock slot's channel is not 44, back-to-back sessions from the fixed port, Mute-mode prompts living in a different field.
 
-## Check first: the HR alert thresholds on the owner's base
-On 2026-12-05 I wrote `hr_warning_up=250, hr_dangerous_up=240` (swapped; see "My mistake" in the firmware entry below). If it applied, the high-HR warning is effectively off. The earlier values were `hr_warning_up=240, hr_dangerous_up=250`. Confirm the current values and restore them.
+## HR alert: what the official app sends (captured 2026-12-11)
+Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_pcap.py`.
+- Saving the threshold sends cmd 3519 with 11 fields and **`hr_advance_enable:1`**, `oxy_advance_enable:0`. `hr_warning_down/up(+_real)` = the slider; `hr_dangerous_down/up` = echo of the base's current stored values.
+- Readback matches the firmware clamp: dangerous limits widen to include the warning limits and the app never narrows them (80/220 + app 70-250 -> `250-250-70-70`; then app 40-180 -> `250-180-40-40`). With `oxy_advance_enable:0`, `o2_dangerous_down` is stored as 80.
+- The app's "heart rate out of range" switch is only cmd 3516 `tones_pushes` bits 0x03 (5143 on, 5140 off); it sends no 3519.
+- Before the test the base held `220-220-80-80,90-90,0-0` (high warning 220), so the bad 2026-12-05 write was no longer in effect. Last set from the app: 40-180.
+- Dashboard now always sends `hr_advance_enable:1` and its checkbox is gone (at 0 the firmware judges HR against forced 220/60, ignoring the chosen thresholds). Not yet run live.
 
 ## Next session (the user's list)
 1. **Final testing** of everything below that is not yet confirmed live.
