@@ -350,21 +350,54 @@ async function scanWifi(handle, countryCode, { timeoutMs = 20000, idleMs = 4000,
 
 // Phase 3: everything after the person has picked (or typed) an SSID and
 // entered its password.
+// Log whatever the base says back, without values that could identify anyone: the message id, and
+// for JSON bodies the key names and any numbers.
+async function logReplies(session, queue, onStep, listenMs) {
+  const deadline = Date.now() + listenMs;
+  let count = 0;
+  while (Date.now() < deadline) {
+    let raw;
+    try { raw = await queue.pop(deadline - Date.now()); } catch { break; }
+    count += 1;
+    try {
+      const { msgId, body } = unframeMessage(raw);
+      let detail = `${body.length} bytes`;
+      try {
+        detail = Object.entries(await session.decryptJson(body))
+          .map(([k, v]) => (typeof v === 'number' ? `${k}=${v}` : k)).join(', ');
+      } catch { /* not JSON: the size is all we show */ }
+      onStep(`  base replied: msg_id=${msgId} (${detail})`);
+    } catch (e) {
+      onStep(`  base sent an unrecognised notification (${raw.length} bytes)`);
+    }
+  }
+  onStep(`  ${count} message(s) from the base.`);
+}
+
 async function finishPairing(handle, { ssid, psk, account, countryCode, asDomain, timeZone, onStep }) {
-  const { session, write, server, device } = handle;
+  const { session, write, server, device, queue } = handle;
+  const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+  queue.clear();
 
   onStep(`Sending Wi-Fi credentials for "${ssid}"...`);
   await write(await session.buildWifiFrame(ssid, psk));
-  await new Promise((r) => setTimeout(r, 8000)); // mirrors ble_adb_pair.py's settle delay
+  await pause(8000); // mirrors ble_adb_pair.py's settle delay
 
   onStep('Sending serial confirmation...');
   await write(await session.buildSerialFrame());
+  await pause(1000);
 
   onStep('Sending account binding...');
   await write(await session.buildAccountFrame(account, countryCode));
+  await pause(1000);
 
   onStep('Sending domain + time zone...');
   await write(await session.buildDomainFrame(asDomain, timeZone));
+
+  // Stay connected: these writes are unacknowledged, so disconnecting at once can drop the last one
+  // (and the base only registers if it gets all of them).
+  onStep('Waiting 30s for the base to answer...');
+  await logReplies(session, queue, onStep, 30000);
 
   onStep('Done -- disconnecting.');
   (server || device.gatt).disconnect();

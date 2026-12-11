@@ -38,6 +38,10 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - With `EUFY_BASE_IP` unset, eufy_client searches 10.10.10.10 (isolated rig) and the broadcast; the first responder wins, so set the variable with more than one base. Replies to a broadcast need a firewall rule for the LAN subnet.
 - `standalone_client.py` and the tools built on it still default to 10.10.10.10.
 
+## New-base pairing stalls after check_hub, no call to as_domain (2026-12-11, OPEN)
+- Capture `work/pair.pcap` (`tools/summarize_base_pcap.py`): join, IP check, check_hub answered 20003, then only IP-check lookups; never a SYN to :8080. So not the firewall or `EUFY_CLOUD_DOMAIN`. Serial matches. Pairing run from a phone.
+- Hypothesis: `pairing.js` wrote msg 5 without response and disconnected at once, so it was lost. Now paced, stays connected 30 s and logs the base's replies. Not yet tried live.
+
 ## Back-to-back sessions: leftover packets ate the handshake tries (rc32, 2026-12-11)
 - Wizard test write failed with "no reply from a base" right after successful reads. The search, f1 42 and ping loops counted every received packet as a try, so leftover traffic on the fixed port exhausted them in ms (seen live: "no pong" after 0.2 s). Now time-based, and an unanswered search is retried like a missing pong. Not specific to broadcast.
 
