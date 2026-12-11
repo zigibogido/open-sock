@@ -44,7 +44,6 @@
   </div>
   <button id="ex-btn">Connect</button>
   <div id="ex-status" class="status"></div>
-  <ol id="ex-log" class="help-list" aria-live="polite"></ol>
 </div>
 
 <ol class="steps" id="steps">
@@ -580,23 +579,19 @@ exEl('ex-btn').addEventListener('click', async () => {
   };
   exEl('ex-btn').disabled = true;
   status('Connecting… this can take a few minutes.');
-  exEl('ex-log').textContent = '';
+  log('Connecting to the existing base...');
   const started = Date.now();
-  const seen = [];  // [step, seconds since start when first seen]
+  let logged = 0;
   const showProgress = async () => {
     try {
       const { steps } = await getJson('/api/connect/progress');
       const secs = Math.round((Date.now() - started) / 1000);
-      steps.slice(seen.length).forEach(step => seen.push([step, secs]));
-      exEl('ex-log').replaceChildren(...seen.map(([step, at]) => {
-        const li = document.createElement('li');
-        li.textContent = `${step} (${at}s)`;
-        return li;
-      }));
+      while (logged < steps.length) log(`${steps[logged++]} (${secs}s)`);
       if (exEl('ex-btn').disabled) status(`Connecting… ${secs}s so far. This can take a few minutes.`);
     } catch (e) { /* progress is cosmetic: the POST reports the real outcome */ }
   };
   const poll = setInterval(showProgress, 1000);
+  let outcome = '';
   try {
     const res = await getJson('/api/connect', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -611,6 +606,7 @@ exEl('ex-btn').addEventListener('click', async () => {
     exEl('ex-captcha').style.display = 'none';
     exEl('ex-captcha-answer').value = '';
     if (res.ok) {
+      outcome = 'Connected, controls checked.';
       exEl('ex-password').value = '';
       exEl('ex-status').className = 'status ok';
       exEl('ex-status').innerHTML = 'Connected, controls checked. Open the <a href="http://'
@@ -619,19 +615,24 @@ exEl('ex-btn').addEventListener('click', async () => {
       captchaId = res.captcha_id;
       exEl('ex-captcha-img').src = res.image;
       exEl('ex-captcha').style.display = 'block';
-      status('Eufy wants a captcha. Type it and press Connect again.');
+      outcome = 'Eufy wants a captcha. Type it and press Connect again.';
+      status(outcome);
     } else if (res.need === 'verify_code') {
       exEl('ex-code').style.display = 'block';
-      status('Enter the emailed code and press Connect again.');
+      outcome = 'Enter the emailed code and press Connect again.';
+      status(outcome);
     } else {
-      status(`Couldn't connect: ${res.error || 'unknown error'}`, 'err');
+      outcome = `Couldn't connect: ${res.error || 'unknown error'}`;
+      status(outcome, 'err');
     }
   } catch (e) {
-    status(`Couldn't connect: ${e.message}`, 'err');
+    outcome = `Couldn't connect: ${e.message}`;
+    status(outcome, 'err');
   } finally {
     clearInterval(poll);
     exEl('ex-btn').disabled = false;
-    showProgress();  // pick up the last step, so a failure shows where it stopped
+    await showProgress();  // pick up the last step, so a failure shows where it stopped
+    log(outcome);
   }
 });
 </script>
