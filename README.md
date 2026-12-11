@@ -62,6 +62,12 @@ Copy `.env.example` to `.env` (no values are required), then `docker compose up 
    drops. Allow UDP from your LAN to `EUFY_LOCAL_PORT` (set to `32109`), e.g.
    `sudo ufw allow in from 192.168.1.0/24 to any port 32109 proto udp` (use your
    own subnet). The base is then found by a LAN broadcast; there is no address to set.
+
+   **Setting up a new or reset base** also needs the base to reach the built-in cloud stand-in
+   on TCP 8080, and the device running the wizard to reach TCP 8443:
+   `sudo ufw allow from 192.168.1.0/24 to any port 8080 proto tcp` and
+   `sudo ufw allow from 192.168.1.0/24 to any port 8443 proto tcp`. Open the wizard by the
+   host's LAN address, not `localhost`: the base is told to call back to that same address.
 2. **Base already in the Eufy app?** Skip to
    [that section](#base-already-set-up-in-the-eufy-app-testing-underway). Otherwise
    **factory-reset the base**, then open `https://<host>:8443` from a device with
