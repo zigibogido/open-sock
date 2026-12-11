@@ -356,7 +356,9 @@ async function scanWifi(handle, countryCode, { timeoutMs = 20000, idleMs = 4000,
 // entered its password.
 // The base answers msg 5 with one status byte once it has tried to register (ble_hub_bind in the
 // firmware): 0 or 1 is success, 0xff is failure (including a wrong serial or a missing field).
-const BIND_STATUS = { 0: 'registered', 1: 'registered, server address changed', 255: 'FAILED' };
+// 254 came back on a pairing that worked (live, 2026-12-11).
+const BIND_STATUS = { 0: 'registered', 1: 'registered, server address changed',
+                      254: 'registered (app binding returned a non-zero code)', 255: 'FAILED' };
 
 // Log whatever the base says back, without values that could identify anyone: the message id, and
 // for JSON bodies the key names and any numbers.
