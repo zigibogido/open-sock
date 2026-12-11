@@ -2,9 +2,8 @@
 show stats over time like the official app's dashboard -- without any
 cloud involved, just periodic local reads via eufy_client.
 
-Kept deliberately simple (stdlib sqlite3, one table, no migrations) since
-this is a single-user personal tool, not a product with a schema that
-needs to evolve under load.
+Kept deliberately simple (stdlib sqlite3, one table) since this is a
+single-user personal tool. The only migration is adding missing columns.
 """
 import os
 import sqlite3
@@ -31,11 +30,26 @@ CREATE TABLE IF NOT EXISTS samples (
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
 """
 
+# cmd 3503 fields stored per sample, in column order after ts. The ones after
+# 'rssi' were added later: _connect adds them to older databases (rows from
+# before read back as NULL).
+FIELDS = ('hr', 'oxy', 'move', 'move_val', 'wear', 'battery_vol', 'rssi',
+          'charge', 'wear_val', 'wear_threshold', 'signal_quality',
+          'cur_sleep_start', 'cur_sleep_end', 'cur_sleep_duration')
+
 
 def _connect():
     con = sqlite3.connect(DB_PATH)
     con.execute('PRAGMA journal_mode=WAL')
     con.executescript(_SCHEMA)
+    have = {row[1] for row in con.execute('PRAGMA table_info(samples)')}
+    for name in FIELDS:
+        if name not in have:
+            try:
+                con.execute(f'ALTER TABLE samples ADD COLUMN {name} INTEGER')
+            except sqlite3.OperationalError as e:  # another thread added it first
+                if 'duplicate column' not in str(e):
+                    raise
     return con
 
 
@@ -43,18 +57,8 @@ def record_sample(telemetry: dict):
     con = _connect()
     try:
         con.execute(
-            'INSERT INTO samples (ts, hr, oxy, move, move_val, wear, battery_vol, rssi) '
-            'VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-            (
-                time.time(),
-                telemetry.get('hr'),
-                telemetry.get('oxy'),
-                telemetry.get('move'),
-                telemetry.get('move_val'),
-                telemetry.get('wear'),
-                telemetry.get('battery_vol'),
-                telemetry.get('rssi'),
-            ),
+            f"INSERT INTO samples (ts, {', '.join(FIELDS)}) VALUES (?{', ?' * len(FIELDS)})",
+            [time.time()] + [telemetry.get(name) for name in FIELDS],
         )
         con.commit()
     finally:
@@ -67,19 +71,12 @@ def query_history(minutes: float) -> list:
     try:
         cutoff = time.time() - minutes * 60
         rows = con.execute(
-            'SELECT ts, hr, oxy, move, move_val, wear, battery_vol, rssi '
-            'FROM samples WHERE ts >= ? ORDER BY ts ASC',
+            f"SELECT ts, {', '.join(FIELDS)} FROM samples WHERE ts >= ? ORDER BY ts ASC",
             (cutoff,),
         ).fetchall()
     finally:
         con.close()
-    return [
-        {
-            'ts': r[0], 'hr': r[1], 'oxy': r[2], 'move': r[3],
-            'move_val': r[4], 'wear': r[5], 'battery_vol': r[6], 'rssi': r[7],
-        }
-        for r in rows
-    ]
+    return [dict(zip(('ts',) + FIELDS, r)) for r in rows]
 
 
 def prune_older_than(days: float = 30):

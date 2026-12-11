@@ -33,6 +33,11 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - Before the test the base held `220-220-80-80,90-90,0-0` (high warning 220), so the bad 2026-12-05 write was no longer in effect. Last set from the app: 40-180.
 - Dashboard now always sends `hr_advance_enable:1` and its checkbox is gone (at 0 the firmware judges HR against forced 220/60, ignoring the chosen thresholds). Not yet run live.
 
+## History: extra columns and dashboard charts (rc29, 2026-12-11)
+- `samples` now also stores `charge, wear_val, wear_threshold, signal_quality, cur_sleep_start/end/duration` (added by ALTER TABLE; older rows are NULL). Raw rows are still pruned after 30 days.
+- Later, after a few nights: check what `wear_val`/sleep fields hold and what wear 16/18 mean, then a per-night summary table written before pruning.
+- Dashboard: tiles from the newest stored sample, sock-state band, time axis, gap = 3x median spacing. Tested against a stub DOM only (`tools/test_dashboard_history.mjs`), not viewed in a browser.
+
 ## Next session (the user's list)
 1. **Final testing** of everything below that is not yet confirmed live.
 2. **Home Assistant integration.** `scripts/ha/mqtt_bridge.py` is a 59-line untested sketch (read-only, only

@@ -105,6 +105,11 @@
   .chart-svg-wrap { position: relative; height: 56px; opacity: 1; transition: opacity 0.15s; }
   .chart-svg-wrap.refetching { opacity: 0.45; }
   .chart-svg-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .wear-band { display: block; width: 100%; height: 10px; }
+  .time-axis { display: block; width: 100%; height: 14px; }
+  .wear-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; font-size: 0.72rem; color: var(--muted); }
+  .wear-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
+  .telem-item.stale .v { color: var(--muted); }
   .chart-empty {
     position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
     color: var(--muted); font-size: 0.8rem;
@@ -174,6 +179,7 @@
   <div class="settings-grid">
   <div class="card">
     <h2>History</h2>
+    <div class="telem-grid" id="telem" style="margin-bottom:10px;"></div>
     <div class="range-row" id="range-row">
       <button class="range-btn" data-minutes="60">1h</button>
       <button class="range-btn active" data-minutes="360">6h</button>
@@ -181,6 +187,11 @@
       <button class="range-btn" data-minutes="10080">7d</button>
     </div>
     <div class="chart-grid" id="chart-grid">
+      <div class="chart-block">
+        <h3>Sock state</h3>
+        <svg id="wear-band" class="wear-band" role="img" aria-label="Sock state over time"></svg>
+        <div class="wear-legend" id="wear-legend"></div>
+      </div>
       <div class="chart-block" data-metric="hr">
         <h3>Heart rate (bpm)</h3>
         <div class="chart-svg-wrap"><svg></svg><div class="chart-tooltip"></div><div class="chart-empty" style="display:none;">no data in this range</div></div>
@@ -193,6 +204,7 @@
         <h3>Movement</h3>
         <div class="chart-svg-wrap"><svg></svg><div class="chart-tooltip"></div><div class="chart-empty" style="display:none;">no data in this range</div></div>
       </div>
+      <svg id="time-axis" class="time-axis" aria-hidden="true"></svg>
     </div>
     <div class="history-footer">
       <span id="history-status" class="status"></span>
@@ -358,23 +370,6 @@ function setStatus(id, msg, ok) {
   const el = document.getElementById(id);
   el.textContent = msg;
   el.className = 'status ' + (ok ? 'ok' : 'err');
-}
-
-function renderTelemetry(t) {
-  const grid = document.getElementById('telem');
-  const fields = ['hr', 'oxy', 'wear', 'move', 'battery_vol', 'charge', 'signal_quality'];
-  grid.innerHTML = fields.map(k => `
-    <div class="telem-item"><div class="k">${k}</div><div class="v">${t[k] ?? '—'}</div></div>
-  `).join('');
-}
-
-async function refreshTelemetry() {
-  setStatus('settings-load-status', 'reading… (~6s)', true);
-  try {
-    const t = await api('/api/telemetry');
-    renderTelemetry(t);
-    setStatus('settings-load-status', 'updated ' + new Date().toLocaleTimeString(), true);
-  } catch (e) { setStatus('settings-load-status', e.message, false); }
 }
 
 async function refreshParams() {
@@ -644,11 +639,117 @@ async function loadCurrentSettings() {
 const METRICS = {
   hr:          { label: 'bpm', color: 'var(--series-hr)',       domain: [40, 200], zeroAsMissing: true },
   oxy:         { label: '%',   color: 'var(--series-oxy)',      domain: [80, 100], zeroAsMissing: true },
-  move_val:    { label: '',    color: 'var(--series-move)',     domain: 'auto',    zeroAsMissing: false },
+  move_val:    { label: '',    color: 'var(--series-move)',     domain: 'auto',    zeroAsMissing: false, ticks: true },
 };
 
 let currentMinutes = 360;
 let lastSamples = [];
+let gapSeconds = 300;       // longest spacing still treated as continuous
+let typicalSeconds = 90;    // median spacing between samples
+const PAD_L = 30, PAD_R = 8;
+
+// Sock `wear` codes. 0-3 and 22 follow the base firmware (docs/findings.md); 16 and 18 are unexplained.
+const WEAR = {
+  worn:    { label: 'Worn',           color: '#0ca30c' },
+  fit:     { label: 'Poor fit',       color: '#fab219' },
+  off:     { label: 'Off / charging', color: '#6b7280' },
+  flagged: { label: 'Unknown code',   color: '#3987e5' },
+};
+
+function wearState(s) {
+  if (s.charge > 0 || s.wear === 1 || s.wear === 3) return 'off';
+  if (s.wear === 0) return 'worn';
+  if (s.wear === 2 || s.wear === 22) return 'fit';
+  return 'flagged';
+}
+
+// Derived from the data, so it follows EUFY_HISTORY_INTERVAL without being told it.
+function updateSpacing(samples) {
+  const diffs = samples.slice(1).map((s, i) => s.ts - samples[i].ts).sort((a, b) => a - b);
+  typicalSeconds = diffs.length ? diffs[Math.floor(diffs.length / 2)] : 90;
+  gapSeconds = Math.max(3 * typicalSeconds, 60);
+}
+
+// Every chart shares the selected time window, so a stalled sampler shows as empty space.
+function timeScale(width) {
+  const tMax = Date.now() / 1000, tMin = tMax - currentMinutes * 60;
+  const x = ts => PAD_L + (Math.min(Math.max(ts, tMin), tMax) - tMin) / (tMax - tMin) * (width - PAD_L - PAD_R);
+  return { tMin, tMax, x };
+}
+
+function svgEl(tag, attrs, text) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const k in attrs) el.setAttribute(k, attrs[k]);
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function renderWearBand(samples) {
+  const svg = document.getElementById('wear-band');
+  const { x } = timeScale(Math.max(svg.getBoundingClientRect().width, 100));
+  svg.innerHTML = '';
+  const spans = [];
+  samples.forEach((s, i) => {
+    const next = samples[i + 1];
+    const end = next && next.ts - s.ts <= gapSeconds ? next.ts : s.ts + typicalSeconds;
+    const state = wearState(s), last = spans[spans.length - 1];
+    if (last && last.state === state && s.ts - last.end < 1) last.end = end;
+    else spans.push({ state, start: s.ts, end });
+  });
+  for (const sp of spans) {
+    const rect = svgEl('rect', { x: x(sp.start), y: 0, height: 10, fill: WEAR[sp.state].color,
+                                 width: Math.max(x(sp.end) - x(sp.start), 1) });
+    rect.appendChild(svgEl('title', {}, `${WEAR[sp.state].label}, ${clock(sp.start)} to ${clock(sp.end)}`));
+    svg.appendChild(rect);
+  }
+}
+
+function renderTimeAxis() {
+  const svg = document.getElementById('time-axis');
+  const width = Math.max(svg.getBoundingClientRect().width, 100);
+  const { tMin, tMax, x } = timeScale(width);
+  svg.innerHTML = '';
+  const maxLabels = Math.max(2, Math.floor((width - PAD_L - PAD_R) / 55));
+  const minutes = [10, 15, 30, 60, 120, 180, 360, 720, 1440, 2880]
+    .find(m => (tMax - tMin) / 60 / m <= maxLabels) || 2880;
+  // Count from local midnight so labels land on round local times.
+  const tick = new Date(tMin * 1000);
+  tick.setHours(0, 0, 0, 0);
+  for (; tick.getTime() / 1000 <= tMax; tick.setMinutes(tick.getMinutes() + minutes)) {
+    const ts = tick.getTime() / 1000;
+    if (ts < tMin) continue;
+    const midnight = tick.getHours() === 0 && tick.getMinutes() === 0;
+    const label = midnight ? tick.toLocaleDateString([], { weekday: 'short', day: 'numeric' }) : clock(ts);
+    const px = x(ts), anchor = px < PAD_L + 20 ? 'start' : px > width - PAD_R - 20 ? 'end' : 'middle';
+    svg.appendChild(svgEl('text', { x: px, y: 11, 'font-size': 9, fill: 'var(--muted)', 'text-anchor': anchor }, label));
+  }
+}
+
+// Live tiles come from the newest stored sample: no extra read of the base.
+function renderTiles() {
+  const grid = document.getElementById('telem');
+  const s = lastSamples[lastSamples.length - 1];
+  if (!s) { grid.innerHTML = ''; return; }
+  const age = Math.max(0, Math.round(Date.now() / 1000 - s.ts));
+  const tiles = [
+    ['Heart rate', s.hr ? `${s.hr} bpm` : '—'],
+    ['SpO2', s.oxy ? `${s.oxy}%` : '—'],
+    ['Sock', WEAR[wearState(s)].label],
+    ['Battery', s.battery_vol == null ? '—' : `${s.battery_vol}%`],
+    ['Signal', s.rssi == null ? '—' : `${s.rssi} dBm`],
+    ['Last sample', age < 120 ? `${age} s ago` : `${Math.round(age / 60)} min ago`],
+  ];
+  const stale = age > gapSeconds ? ' stale' : '';
+  grid.innerHTML = tiles.map(([k, v]) =>
+    `<div class="telem-item${stale}"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+}
+setInterval(renderTiles, 5000);
+
+document.getElementById('wear-legend').innerHTML = Object.values(WEAR)
+  .map(w => `<span><i style="background:${w.color}"></i>${w.label}</span>`).join('')
+  + '<span><i style="border:1px solid var(--muted)"></i>No data</span>';
 
 function niceNum(n) {
   return Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10;
@@ -660,7 +761,7 @@ function renderMetricChart(block, samples, key, cfg) {
   const tooltip = wrap.querySelector('.chart-tooltip');
   const emptyEl = wrap.querySelector('.chart-empty');
   const rect = wrap.getBoundingClientRect();
-  const W = Math.max(rect.width, 100), H = rect.height, PAD_L = 30, PAD_R = 8, PAD_V = 7;
+  const W = Math.max(rect.width, 100), H = rect.height, PAD_V = 7;
 
   const points = samples
     .map(s => ({ ts: s.ts, v: s[key] }))
@@ -673,23 +774,17 @@ function renderMetricChart(block, samples, key, cfg) {
   }
   emptyEl.style.display = 'none';
 
-  const tMin = samples[0].ts, tMax = samples[samples.length - 1].ts || tMin + 1;
+  const { x } = timeScale(W);
   let vMin, vMax;
   if (cfg.domain === 'auto') {
     vMin = 0;
-    vMax = Math.max(10, Math.max(...points.map(p => p.v)) * 1.15);
+    vMax = Math.max(3, ...points.map(p => p.v));
   } else {
     [vMin, vMax] = cfg.domain;
   }
-  const x = ts => PAD_L + ((ts - tMin) / Math.max(1, tMax - tMin)) * (W - PAD_L - PAD_R);
   const y = v => PAD_V + (1 - (Math.min(Math.max(v, vMin), vMax) - vMin) / (vMax - vMin)) * (H - PAD_V * 2);
 
-  const ns = 'http://www.w3.org/2000/svg';
-  const mk = (tag, attrs) => {
-    const el = document.createElementNS(ns, tag);
-    for (const k in attrs) el.setAttribute(k, attrs[k]);
-    return el;
-  };
+  const mk = svgEl;
 
   // gridlines (min/mid/max), hairline, recessive, with axis labels -- direct
   // labels before gridlines per the skill, but these also serve as the axis.
@@ -703,34 +798,42 @@ function renderMetricChart(block, samples, key, cfg) {
     svg.appendChild(t);
   });
 
-  // break the line into contiguous runs wherever a point was filtered out
-  // (missing/invalid reading) -- never draw a straight line across a gap.
-  const runs = [];
-  let run = [];
-  let prevTs = null;
-  const gapThreshold = (tMax - tMin) / Math.max(points.length, 1) * 3 + 60;
-  for (const p of points) {
-    if (prevTs !== null && p.ts - prevTs > gapThreshold) {
-      if (run.length) runs.push(run);
-      run = [];
+  if (cfg.ticks) {
+    // Sparse events: a bar per nonzero sample reads better than a mostly-flat line.
+    for (const p of points) {
+      if (p.v > 0) svg.appendChild(mk('line', { x1: x(p.ts), x2: x(p.ts), y1: y(0), y2: y(p.v),
+                                                 stroke: cfg.color, 'stroke-width': 2 }));
     }
-    run.push(p);
-    prevTs = p.ts;
-  }
-  if (run.length) runs.push(run);
+  } else {
+    // break the line into contiguous runs at gaps -- never draw a straight line across one.
+    const runs = [];
+    let run = [];
+    let prevTs = null;
+    for (const p of points) {
+      if (prevTs !== null && p.ts - prevTs > gapSeconds) {
+        if (run.length) runs.push(run);
+        run = [];
+      }
+      run.push(p);
+      prevTs = p.ts;
+    }
+    if (run.length) runs.push(run);
 
-  for (const r of runs) {
-    const d = r.map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.ts).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ');
-    svg.appendChild(mk('path', {
-      d, fill: 'none', stroke: cfg.color, 'stroke-width': 2,
-      'stroke-linecap': 'round', 'stroke-linejoin': 'round',
-    }));
-  }
+    for (const r of runs) {
+      // A lone point gets a zero-length segment so its round cap still shows.
+      const d = (r.length > 1 ? r : [r[0], r[0]])
+        .map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.ts).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ');
+      svg.appendChild(mk('path', {
+        d, fill: 'none', stroke: cfg.color, 'stroke-width': 2,
+        'stroke-linecap': 'round', 'stroke-linejoin': 'round',
+      }));
+    }
 
-  // end marker: >=8px diameter, 2px surface ring, filled with the series color
-  const last = points[points.length - 1];
-  svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 6, fill: 'var(--panel)' }));
-  svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 4, fill: cfg.color }));
+    // end marker: >=8px diameter, 2px surface ring, filled with the series color
+    const last = points[points.length - 1];
+    svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 6, fill: 'var(--panel)' }));
+    svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 4, fill: cfg.color }));
+  }
 
   // crosshair (hidden until hover)
   const crosshair = mk('line', {
@@ -774,7 +877,11 @@ function renderMetricChart(block, samples, key, cfg) {
 }
 
 function renderAllCharts(samples) {
-  document.querySelectorAll('.chart-block').forEach(block => {
+  updateSpacing(samples);
+  renderTiles();
+  renderWearBand(samples);
+  renderTimeAxis();
+  document.querySelectorAll('.chart-block[data-metric]').forEach(block => {
     const metric = block.dataset.metric;
     renderMetricChart(block, samples, metric, METRICS[metric]);
   });
@@ -788,10 +895,11 @@ function renderHistoryTable(samples) {
       <td>${new Date(s.ts * 1000).toLocaleString()}</td>
       <td>${s.hr ?? ''}</td><td>${s.oxy ?? ''}</td>
       <td>${s.move_val ?? ''}</td><td>${s.battery_vol ?? ''}</td>
+      <td>${WEAR[wearState(s)].label}</td>
     </tr>`).join('');
   wrap.innerHTML = `<table class="history-table">
-    <thead><tr><th>Time</th><th>HR</th><th>SpO2</th><th>Movement</th><th>Battery</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="5">no data in this range</td></tr>'}</tbody>
+    <thead><tr><th>Time</th><th>HR</th><th>SpO2</th><th>Movement</th><th>Battery</th><th>Sock</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6">no data in this range</td></tr>'}</tbody>
   </table>`;
 }
 
