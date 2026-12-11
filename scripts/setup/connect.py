@@ -34,6 +34,9 @@ def _check_write(progress) -> None:
     try:
         eufy_client.write_volume(probe, play_tone=False)
     except eufy_client.EufyBaseError as e:
+        if 'did not apply' not in str(e):
+            raise ConnectError(f'lost contact with the base before the test write was '
+                               f'confirmed. Press Connect again. Detail: {e}') from None
         raise ConnectError(
             'the base answers but ignored a test write. Log in with the account that '
             f'owns the base (not a shared family member). Detail: {e}') from None

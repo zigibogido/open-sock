@@ -38,6 +38,9 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - With `EUFY_BASE_IP` unset, eufy_client searches 10.10.10.10 (isolated rig) and the broadcast; the first responder wins, so set the variable with more than one base. Replies to a broadcast need a firewall rule for the LAN subnet.
 - `standalone_client.py` and the tools built on it still default to 10.10.10.10.
 
+## Back-to-back sessions: leftover packets ate the handshake tries (rc32, 2026-12-11)
+- Wizard test write failed with "no reply from a base" right after successful reads. The search, f1 42 and ping loops counted every received packet as a try, so leftover traffic on the fixed port exhausted them in ms (seen live: "no pong" after 0.2 s). Now time-based, and an unanswered search is retried like a missing pong. Not specific to broadcast.
+
 ## History: extra columns and dashboard charts (rc29, 2026-12-11)
 - `samples` now also stores `charge, wear_val, wear_threshold, signal_quality, cur_sleep_start/end/duration` (added by ALTER TABLE; older rows are NULL). Raw rows are still pruned after 30 days.
 - Later, after a few nights: check what `wear_val`/sleep fields hold and what wear 16/18 mean, then a per-night summary table written before pruning.

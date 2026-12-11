@@ -27,7 +27,7 @@ def read_params():
 def write_volume(v, play_tone=True):
     assert play_tone is False
     if not state['accept']:
-        raise ec.EufyBaseError('not applied')
+        raise ec.EufyBaseError(state.get('error', 'the base did not apply cmd 1235 after 3 tries'))
     state['volume'] = v
 
 
@@ -49,6 +49,9 @@ state['readable'] = False
 assert 'serial' in run() and not os.path.exists(path)
 state['readable'], state['accept'] = True, False
 assert 'ignored' in run() and not os.path.exists(path)
+state['error'] = 'no reply from a base on the network'
+assert 'lost contact' in run() and not os.path.exists(path)
+del state['error']
 state['accept'] = True
 assert run() is None and state['volume'] == 10
 saved = open(path).read()

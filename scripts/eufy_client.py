@@ -248,19 +248,34 @@ def _not_found(base_ip: str) -> str:
     return f'no reply from a base {where} the firewall'
 
 
+def _await_reply(s, tag: bytes, send, tries: int, wait: float):
+    """Call send(), then wait up to `wait` seconds for a packet starting with `tag`;
+    repeat up to `tries` times. Returns (data, addr), or (None, None).
+
+    Other packets are skipped without using up a try: the base keeps sending to our
+    fixed port for a moment after a session closes, and counting those as failed
+    tries gave up within milliseconds."""
+    for _ in range(tries):
+        send()
+        deadline = time.monotonic() + wait
+        while (left := deadline - time.monotonic()) > 0:
+            s.settimeout(left)
+            try:
+                data, addr = s.recvfrom(2048)
+            except socket.timeout:
+                break
+            if data[:2] == tag:
+                return data, addr
+    return None, None
+
+
 def read_did(base_ip: str = BASE_IP) -> str:
     """Ask the base for its P2P id. Needs no credentials."""
     with lan_lock(), socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
-        s.settimeout(1)
-        for _ in range(6):
-            _lan_search(s, base_ip)
-            try:
-                data, _ = s.recvfrom(2048)
-            except socket.timeout:
-                continue
-            if data[:2] == b'\xf1\x41':
-                return parse_did(data)
+        data, _ = _await_reply(s, b'\xf1\x41', lambda: _lan_search(s, base_ip), 6, 1)
+        if data:
+            return parse_did(data)
     raise EufyBaseError(_not_found(base_ip))
 
 
@@ -283,14 +298,15 @@ class EufyBaseSession:
         # The base keeps the previous session for several seconds: a new one opened
         # 0-3 s after another closes gets no pong, 8 s later it is fine (live gap test,
         # 2026-12-06). A UI write queued behind the history sampler hits exactly that,
-        # so retry a missing pong instead of failing the click.
+        # so retry an unanswered search or ping instead of failing the click.
         for attempt in range(CONNECT_ATTEMPTS):
             try:
                 self.connect()
                 return self
             except EufyBaseError as e:
                 self.close()
-                if 'no pong' not in str(e) or attempt == CONNECT_ATTEMPTS - 1:
+                unanswered = 'no pong' in str(e) or 'no reply from a base' in str(e)
+                if not unanswered or attempt == CONNECT_ATTEMPTS - 1:
                     raise
                 time.sleep(CONNECT_RETRY_DELAY)
             except BaseException:
@@ -315,19 +331,8 @@ class EufyBaseSession:
         s.bind(('', int(_os.environ.get('EUFY_LOCAL_PORT', '0'))))
         self.sock = s
 
-        s.settimeout(1)
-        base_addr = None
-        announce_body = None
-        for _ in range(6):
-            _lan_search(s, self.base_ip)
-            try:
-                data, addr = s.recvfrom(2048)
-                if data[:2] == b'\xf1\x41':
-                    base_addr = addr
-                    announce_body = data
-                    break
-            except socket.timeout:
-                pass
+        announce_body, base_addr = _await_reply(
+            s, b'\xf1\x41', lambda: _lan_search(s, self.base_ip), 6, 1)
         if base_addr is None:
             self.close()
             raise EufyBaseError(_not_found(self.base_ip))
@@ -335,28 +340,11 @@ class EufyBaseSession:
 
         for _ in range(4):
             s.sendto(announce_body, base_addr)
+        _await_reply(s, b'\xf1\x42', lambda: None, 10, 2)
 
-        s.settimeout(2)
-        for _ in range(10):
-            try:
-                data, _ = s.recvfrom(2048)
-                if data[:2] == b'\xf1\x42':
-                    break
-            except socket.timeout:
-                pass
-
-        s.settimeout(0.3)
-        got_pong = False
-        for _ in range(10):
-            s.sendto(bytes.fromhex('f1e00000'), base_addr)
-            try:
-                data, _ = s.recvfrom(2048)
-                if data[:2] == b'\xf1\xe1':
-                    got_pong = True
-                    break
-            except socket.timeout:
-                pass
-        if not got_pong:
+        pong, _ = _await_reply(
+            s, b'\xf1\xe1', lambda: s.sendto(bytes.fromhex('f1e00000'), base_addr), 10, 0.3)
+        if pong is None:
             self.close()
             raise EufyBaseError('no pong -- base did not respond to ping')
 
