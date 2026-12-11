@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Eufy Sock — self-hosted control</title>
+<title>Eufy Sock Dashboard</title>
 <style>
   :root {
     --bg: #0f1115; --panel: #171a21; --border: #262b36; --text: #e6e8ec;
@@ -162,8 +162,6 @@
 </style>
 </head>
 <body>
-  <h1>Eufy Sock — self-hosted control</h1>
-  <div class="sub">Talks directly to the base over the LAN. No Eufy app or cloud involved.</div>
   <div id="settings-load-status" class="status" style="margin:-10px 0 16px;"></div>
 
   <div id="setup-link-card" class="card" style="display:none; margin-bottom:14px;">
@@ -215,7 +213,7 @@
 
   <div class="card">
     <div class="subsection settings-card loading" id="card-brightness">
-      <h2>Brightness</h2>
+      <h2>Base Brightness</h2>
       <div class="row">
         <label for="brightness">Level (1-11)</label>
         <input type="range" id="brightness" min="1" max="11" value="5">
@@ -232,7 +230,7 @@
     </div>
 
     <div class="subsection settings-card loading" id="card-volume">
-      <h2>Speaker volume</h2>
+      <h2>Base Speaker Volume</h2>
       <div class="row">
         <label for="volume">Level (1-26)</label>
         <input type="range" id="volume" min="1" max="26" value="15">
@@ -249,7 +247,7 @@
     </div>
 
     <div class="subsection settings-card loading" id="card-alerts">
-      <h2>Heart rate alert</h2>
+      <h2>Heart Rate Alert Threshold</h2>
       <div class="row"><label>Low / high (bpm)</label>
         <select id="hr_warning_down">
           <option value="40">40</option><option value="50">50</option><option value="60">60</option>
@@ -271,7 +269,7 @@
     </div>
 
     <div class="subsection settings-card loading" id="card-base-alerts">
-      <h2>Working mode and base alerts</h2>
+      <h2>Base Alerts</h2>
       <div class="row">
         <label for="working-mode">Mode</label>
         <select id="working-mode">
@@ -279,11 +277,7 @@
           <option value="1">Mute</option>
         </select>
       </div>
-      <div id="mode-status" class="status"></div>
-      <div class="sub" style="margin:6px 0 10px;">The app's four voice-prompt toggles, distinct from the
-        heart rate thresholds above (those set when an alert fires, not whether it is announced).
-        Each change applies immediately. In Mute mode the base speaks none of them, so they show as off
-        and are locked; your choices come back when you switch to Standard.</div>
+      <div id="mode-status" class="status" style="margin-bottom:8px;"></div>
       <div class="checkbox-row" style="margin-bottom:8px;">
         <input type="checkbox" id="base_alert_hr" data-prompt="hr">
         <label for="base_alert_hr" style="min-width:auto;">Heart rate out of range</label>

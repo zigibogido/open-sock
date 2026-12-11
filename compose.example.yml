@@ -1,6 +1,6 @@
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc36
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc37
     container_name: open-sock
     network_mode: host
     restart: unless-stopped

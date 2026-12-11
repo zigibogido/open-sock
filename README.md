@@ -64,7 +64,7 @@ your browser.
 ```yaml
 services:
   open-sock:
-    image: ghcr.io/zigibogido/open-sock:0.2.0-rc36   # newest tag: see ghcr.io
+    image: ghcr.io/zigibogido/open-sock:0.2.0-rc37   # newest tag: see ghcr.io
     container_name: open-sock
     network_mode: host
     restart: unless-stopped
