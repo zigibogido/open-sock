@@ -102,11 +102,12 @@
   .chart-block h3 {
     font-size: 0.78rem; color: var(--muted); margin: 0 0 2px; font-weight: 500;
   }
+  .chart-block[data-metric=hr] .chart-svg-wrap { height: 230px; }
+  .chart-block[data-metric=oxy] .chart-svg-wrap { height: 70px; }
   .chart-svg-wrap { position: relative; height: 130px; opacity: 1; transition: opacity 0.15s; }
-  .chart-block[data-metric=move_val] .chart-svg-wrap { height: 64px; }
+  .chart-block[data-metric=move_val] .chart-svg-wrap { height: 48px; }
   .chart-svg-wrap.refetching { opacity: 0.45; }
   .chart-svg-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
-  .wear-band { display: block; width: 100%; height: 10px; }
   .time-axis { display: block; width: 100%; height: 14px; }
   .wear-legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; font-size: 0.72rem; color: var(--muted); }
   .wear-legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; }
@@ -197,11 +198,7 @@
       <button class="range-btn" id="daily-btn" style="margin-left:auto;">Daily</button>
     </div>
     <div class="chart-grid" id="chart-grid">
-      <div class="chart-block">
-        <h3>Sock state</h3>
-        <svg id="wear-band" class="wear-band" role="img" aria-label="Sock state over time"></svg>
-        <div class="wear-legend" id="wear-legend"></div>
-      </div>
+      <div class="wear-legend" id="wear-legend"></div>
       <div class="chart-block" data-metric="hr">
         <h3>Heart rate (bpm)</h3>
         <div class="chart-svg-wrap"><svg></svg><div class="chart-tooltip"></div><div class="chart-empty" style="display:none;">no data in this range</div></div>
@@ -642,8 +639,8 @@ async function loadCurrentSettings() {
 // chart -- see dataviz skill's "one axis" rule). Fixed domains for metrics
 // with a known physiological/percent range; auto for movement.
 const METRICS = {
-  hr:          { label: 'bpm', color: 'var(--series-hr)',       domain: 'fit', step: 10, minSpan: 40, zeroAsMissing: true },
-  oxy:         { label: '%',   color: 'var(--series-oxy)',      domain: 'fit', step: 2, minSpan: 6, maxCap: 100, zeroAsMissing: true },
+  hr:          { label: 'bpm', color: 'var(--series-hr)',       domain: 'fit', step: 10, minSpan: 40, zeroAsMissing: true, bands: true, wearBg: true, extremes: true },
+  oxy:         { label: '%',   color: 'var(--series-oxy)',      domain: [90, 100], bands: true, zeroAsMissing: true },
   move_val:    { label: '',    color: 'var(--series-move)',     domain: 'auto',    zeroAsMissing: false, ticks: true },
 };
 
@@ -691,10 +688,8 @@ function svgEl(tag, attrs, text) {
 
 const clock = ts => new Date(ts * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-function renderWearBand(samples) {
-  const svg = document.getElementById('wear-band');
-  const { x } = timeScale(Math.max(svg.getBoundingClientRect().width, 100));
-  svg.innerHTML = '';
+// Contiguous runs of one sock state; gaps in the data stay unshaded.
+function wearSpans(samples) {
   const spans = [];
   samples.forEach((s, i) => {
     const next = samples[i + 1];
@@ -703,12 +698,7 @@ function renderWearBand(samples) {
     if (last && last.state === state && s.ts - last.end < 1) last.end = end;
     else spans.push({ state, start: s.ts, end });
   });
-  for (const sp of spans) {
-    const rect = svgEl('rect', { x: x(sp.start), y: 0, height: 10, fill: WEAR[sp.state].color,
-                                 width: Math.max(x(sp.end) - x(sp.start), 1) });
-    rect.appendChild(svgEl('title', {}, `${WEAR[sp.state].label}, ${clock(sp.start)} to ${clock(sp.end)}`));
-    svg.appendChild(rect);
-  }
+  return spans;
 }
 
 function renderTimeAxis() {
@@ -752,9 +742,11 @@ function renderTiles() {
 }
 setInterval(renderTiles, 5000);
 
-document.getElementById('wear-legend').innerHTML = Object.values(WEAR)
-  .map(w => `<span><i style="background:${w.color}"></i>${w.label}</span>`).join('')
-  + '<span><i style="border:1px solid var(--muted)"></i>No data</span>';
+// Worn is the plain background; every other state tints the heart-rate chart behind the line.
+document.getElementById('wear-legend').innerHTML = '<span>Shading on the heart-rate chart:</span>'
+  + Object.entries(WEAR).filter(([k]) => k !== 'worn')
+      .map(([, w]) => `<span><i style="background:${w.color};opacity:.55"></i>${w.label}</span>`).join('')
+  + '<span>no shading = worn</span>';
 
 function niceNum(n) {
   return Math.abs(n) >= 100 ? Math.round(n) : Math.round(n * 10) / 10;
@@ -816,6 +808,30 @@ function renderMetricChart(block, samples, key, cfg) {
     svg.appendChild(t);
   });
 
+  if (cfg.wearBg) {
+    for (const sp of wearSpans(samples)) {
+      if (sp.state === 'worn') continue;
+      svg.insertBefore(mk('rect', { x: x(sp.start), y: PAD_V, width: Math.max(x(sp.end) - x(sp.start), 1),
+                                    height: H - PAD_V * 2, fill: WEAR[sp.state].color, opacity: 0.16 }), svg.firstChild);
+    }
+  }
+
+  // Long ranges: one column of ~3 px per bucket, drawn as a min-max band with the average through it.
+  const plotW = W - PAD_L - PAD_R, { tMin: t0, tMax: t1 } = timeScale(W);
+  const bucketSec = (t1 - t0) / (plotW / 3);
+  const bucketed = cfg.bands && !cfg.ticks && bucketSec > 2 * typicalSeconds;
+  let shown = points;   // what hover snaps to
+  if (bucketed) {
+    const map = new Map();
+    for (const p of points) {
+      const k = Math.floor(p.ts / bucketSec);
+      const b = map.get(k) || { ts: 0, n: 0, sum: 0, min: Infinity, max: -Infinity, t: 0 };
+      b.n++; b.sum += p.v; b.t += p.ts; b.min = Math.min(b.min, p.v); b.max = Math.max(b.max, p.v);
+      map.set(k, b);
+    }
+    shown = [...map.values()].map(b => ({ ts: b.t / b.n, v: Math.round(b.sum / b.n), min: b.min, max: b.max }));
+  }
+
   if (cfg.ticks) {
     // Sparse events: a bar per nonzero sample reads better than a mostly-flat line.
     for (const p of points) {
@@ -827,8 +843,8 @@ function renderMetricChart(block, samples, key, cfg) {
     const runs = [];
     let run = [];
     let prevTs = null;
-    for (const p of points) {
-      if (prevTs !== null && p.ts - prevTs > gapSeconds) {
+    for (const p of shown) {
+      if (prevTs !== null && p.ts - prevTs > (bucketed ? Math.max(gapSeconds, 2.5 * bucketSec) : gapSeconds)) {
         if (run.length) runs.push(run);
         run = [];
       }
@@ -838,6 +854,11 @@ function renderMetricChart(block, samples, key, cfg) {
     if (run.length) runs.push(run);
 
     for (const r of runs) {
+      if (bucketed && r.length > 1) {   // min-max envelope behind the average line
+        const up = r.map(p => `${x(p.ts).toFixed(1)} ${y(p.max).toFixed(1)}`);
+        const dn = r.slice().reverse().map(p => `${x(p.ts).toFixed(1)} ${y(p.min).toFixed(1)}`);
+        svg.appendChild(mk('path', { d: `M ${up.join(' L ')} L ${dn.join(' L ')} Z`, fill: cfg.color, opacity: 0.25 }));
+      }
       // A lone point gets a zero-length segment so its round cap still shows.
       const d = (r.length > 1 ? r : [r[0], r[0]])
         .map((p, i) => `${i === 0 ? 'M' : 'L'} ${x(p.ts).toFixed(1)} ${y(p.v).toFixed(1)}`).join(' ');
@@ -848,9 +869,18 @@ function renderMetricChart(block, samples, key, cfg) {
     }
 
     // end marker: >=8px diameter, 2px surface ring, filled with the series color
-    const last = points[points.length - 1];
+    const last = shown[shown.length - 1];
     svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 6, fill: 'var(--panel)' }));
     svg.appendChild(mk('circle', { cx: x(last.ts), cy: y(last.v), r: 4, fill: cfg.color }));
+  }
+
+  if (cfg.extremes) {   // label the overall peak and trough, nothing else
+    const hiP = points.reduce((a, b) => b.v > a.v ? b : a), loP = points.reduce((a, b) => b.v < a.v ? b : a);
+    for (const [p, dy] of [[hiP, -7], [loP, 14]]) {
+      const px = x(p.ts), anchor = px < PAD_L + 24 ? 'start' : px > W - PAD_R - 24 ? 'end' : 'middle';
+      svg.appendChild(mk('circle', { cx: px, cy: y(p.v), r: 3, fill: cfg.color, stroke: 'var(--panel)', 'stroke-width': 2 }));
+      svg.appendChild(mk('text', { x: px, y: y(p.v) + dy, 'font-size': 10, fill: 'var(--text)', 'text-anchor': anchor }, String(p.v)));
+    }
   }
 
   // crosshair (hidden until hover)
@@ -869,8 +899,8 @@ function renderMetricChart(block, samples, key, cfg) {
     const svgRect = svg.getBoundingClientRect();
     const mouseX = clientX - svgRect.left;
     // nearest point by x position, pointer only needs to be closest (interaction.md).
-    let nearest = points[0], bestDist = Infinity;
-    for (const p of points) {
+    let nearest = shown[0], bestDist = Infinity;
+    for (const p of shown) {
       const d = Math.abs(x(p.ts) - mouseX);
       if (d < bestDist) { bestDist = d; nearest = p; }
     }
@@ -881,7 +911,7 @@ function renderMetricChart(block, samples, key, cfg) {
     tooltip.style.display = 'block';
     const when = new Date(nearest.ts * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     tooltip.innerHTML = '';
-    const valSpan = document.createElement('span'); valSpan.className = 'val'; valSpan.textContent = `${nearest.v}${cfg.label}`;
+    const valSpan = document.createElement('span'); valSpan.className = 'val'; valSpan.textContent = `${nearest.v}${cfg.label}` + (nearest.min !== undefined ? ` (${nearest.min}\u2013${nearest.max})` : '');
     const lblSpan = document.createElement('span'); lblSpan.className = 'lbl'; lblSpan.textContent = when;
     tooltip.appendChild(valSpan); tooltip.appendChild(lblSpan);
   }
@@ -897,7 +927,6 @@ function renderMetricChart(block, samples, key, cfg) {
 function renderAllCharts(samples) {
   updateSpacing(samples);
   renderTiles();
-  renderWearBand(samples);
   renderTimeAxis();
   document.querySelectorAll('.chart-block[data-metric]').forEach(block => {
     const metric = block.dataset.metric;
