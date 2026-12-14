@@ -2,8 +2,8 @@
 
 Read and control a eufy Baby Smart Sock (T8340) and its base (T8351) **from your own
 network**, without the official app: live heart rate, oxygen and wear state, history
-charts and base settings in a self-hosted web dashboard. Home Assistant integration is
-planned; today there is only an untested MQTT sketch.
+charts and base settings in a self-hosted web dashboard, or in Home Assistant through a
+read-only MQTT bridge.
 
 **Why this exists:** eufy [has discontinued the Smart Sock](https://www.eufy.com/blogs/baby/eufy-smart-sock-discontinued-alternatives).
 It says the app and support continue for existing owners, but gives no end date, and the
@@ -125,9 +125,27 @@ Tiles for the latest reading (heart rate, SpO2, sock state, battery, signal), hi
 charts (1 h to 7 d) with a sock-state strip, and controls for brightness, speaker volume
 (with the preview tone), working mode (standard or mute), heart-rate alert limits, base
 voice-prompt toggles and the movement threshold. Raw samples are kept for 30 days,
-including charge and sleep fields that are not charted yet. An experimental, untested MQTT
-bridge for Home Assistant exists (`EUFY_MQTT_HOST`; read-only sketch, see
-`scripts/ha/mqtt_bridge.py`).
+including charge and sleep fields that are not charted yet.
+
+## Home Assistant
+
+Set `EUFY_MQTT_HOST` (plus `EUFY_MQTT_USER` / `EUFY_MQTT_PASSWORD` if the broker needs a
+login) and the container publishes the base's telemetry to MQTT with Home Assistant
+discovery under `homeassistant/`. It is read-only: alert limits, volume and the other
+settings stay in the dashboard on purpose. The bridge reuses the history sampler's
+readings, so the base is not polled twice. Keep the container on `network_mode: host`,
+because the base replies from a different UDP port.
+
+- **Entities** (device "Eufy sock base"): heart rate (bpm), blood oxygen (%), movement,
+  signal strength (dBm), signal quality, battery voltage (mV), wear value and wear code,
+  plus "Sock worn" and "Sock charging". Heart rate and SpO2 go unavailable when the sock
+  is not worn. Telemetry has no battery percentage.
+- **Topics:** `eufy_sock_base/state` (retained JSON), `eufy_sock_base/bridge` (online or
+  offline, with a last will) and `eufy_sock_base/base` (offline after four missed
+  sample intervals).
+- **Status:** the sensors appear in Home Assistant against a live base. Wear codes 16 and
+  18 are unexplained and show as "not worn". Keep the official app's alerts as the
+  primary alarm; treat Home Assistant as secondary.
 
 ## Configuration
 
@@ -222,7 +240,7 @@ isolated network before pairing.
 
 Not built yet:
 
-- **Home Assistant integration** (the MQTT bridge is only an untested sketch).
+- **Home Assistant control entities** (the bridge is read-only; volume would be the first to add).
 - **A nightly summary** of each sleep, kept longer than the raw samples.
 - **Pair a second sock**, in the first-time workflow and from an "Add sock" button on the
   dashboard that runs the same workflow. Limit to two socks. The firmware supports channels
