@@ -143,7 +143,8 @@ All optional, set in `.env`:
 | `EUFY_CLOUD_PORT` / `EUFY_ENABLE_CLOUD` | `8080` / `1` | built-in stand-in for Eufy's cloud |
 | `EUFY_CLOUD_DOMAIN` | derived | address the wizard tells the base to call; set it if the base can't reach the address your browser used |
 | `EUFY_HISTORY_INTERVAL` | `90` | seconds between history samples |
-| `EUFY_MQTT_HOST` | unset | enable the experimental Home Assistant bridge (untested sketch) |
+| `EUFY_MQTT_HOST` | unset | enable the Home Assistant MQTT bridge (read-only; shares the history sampler's reads) |
+| `EUFY_MQTT_PORT` / `EUFY_MQTT_USER` / `EUFY_MQTT_PASSWORD` | 1883 / unset / unset | broker port and login |
 | `EUFY_AES_KEY`, `EUFY_ACCOUNT_ID` | wizard-derived | override the saved credentials (manual extraction, pinning a base) |
 
 The container has **no authentication** unless `EUFY_API_TOKEN` is set. Keep it on

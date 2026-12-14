@@ -5,6 +5,7 @@ services:
     network_mode: host
     restart: unless-stopped
     env_file: .env
+    # .env also holds EUFY_MQTT_HOST=127.0.0.1, EUFY_MQTT_USER, EUFY_MQTT_PASSWORD
     volumes:
       - open-sock-data:/data
     labels:

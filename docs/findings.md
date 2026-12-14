@@ -2702,3 +2702,10 @@ Source: `hub_daemon.elf`; decompiles in `work/ghidra_out/sock_pass1.log`, `sock_
 - Board: nice!nano-compatible nRF52840 clone, USB-C, no reset button. UF2 bootloader 0.6.0, Board-ID nRF52840-nicenano, SoftDevice S140 6.1.1.
 - Next: (1) copy `CURRENT.UF2` (if present) off the drive as a backup; (2) confirm two quick RST-GND touches bring the drive back; (3) put Nordic's nRF Sniffer **nRF52840 Dongle** hex in `work/sniffer/`; (4) convert to UF2 (family 0xADA52840) and check the written address range before flashing (expected to replace the SoftDevice, not the bootloader; unverified); (5) capture in Wireshark on a computer, saved under `work/`, starting before the sock connects (re-seat sock or power-cycle base).
 - Questions for the capture: is the base<->sock link encrypted; does it drop around each charge chime; what do the sock's charge reports look like.
+
+## HA MQTT bridge (2026-12-14)
+- `scripts/ha/mqtt_bridge.py` rewritten: no own polling; registers `history.add_listener()` so the sampler's single `read_telemetry()` feeds both. Needs the sampler running (LAN API on).
+- Topics: `eufy_sock_base/state` (retained JSON), `eufy_sock_base/bridge` (LWT online/offline), `eufy_sock_base/base` (watchdog: offline after 4x `EUFY_HISTORY_INTERVAL` without a sample). Discovery under `homeassistant/`, republished on every (re)connect.
+- Entities: hr, oxy (unavailable when value is 0), move_val, rssi (dBm), signal_quality, battery_vol (mV), wear_val, wear code; binary: worn (wear 0/2), charging (charge 1). No percent battery exists in telemetry.
+- Env: `EUFY_MQTT_HOST/PORT/USER/PASSWORD` (user/password values in the server's open-sock `.env`, not in the repo).
+- Tested only against a fake client (discovery payloads, state/availability publishes, failed-connect path). Not yet run against the real broker or HA; Jinja templates unrendered.

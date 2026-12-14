@@ -62,6 +62,16 @@ def _connect():
     return con
 
 
+_listeners = []
+
+
+def add_listener(fn):
+    """Register fn(telemetry_dict), called from the sampler thread after each
+    successful read. Lets other consumers (the MQTT bridge) share the one
+    read_telemetry() loop instead of polling the base a second time."""
+    _listeners.append(fn)
+
+
 def record_sample(telemetry: dict):
     con = _connect()
     try:
@@ -145,6 +155,11 @@ def start_sampler(interval_seconds: float, lock: threading.Lock, stop_event: thr
                 with lock:
                     telemetry = eufy_client.read_telemetry()  # default duration, same as the API endpoint uses
                 record_sample(telemetry)
+                for fn in list(_listeners):
+                    try:
+                        fn(telemetry)
+                    except Exception as e:
+                        sys.stderr.write(f'[history] listener failed: {e}\n')
             except eufy_client.EufyBaseError as e:
                 sys.stderr.write(f'[history] sample failed: {e}\n')
             except Exception as e:
