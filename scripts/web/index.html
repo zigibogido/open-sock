@@ -138,12 +138,6 @@
   .dr { background: var(--series-hr); opacity: 0.55; }
   .da { width: 3px; background: var(--text); border-radius: 2px; transform: translateX(-1px); }
   .history-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
-  .link-btn { background: none; border: none; color: var(--accent); font-size: 0.8rem; cursor: pointer; padding: 0; }
-  table.history-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 10px; }
-  table.history-table th, table.history-table td {
-    text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--border); color: var(--text);
-  }
-  table.history-table th { color: var(--muted); font-weight: 500; }
 
   /* 2x2 on wide screens, falls back to one column automatically as space
      shrinks -- no manual breakpoint needed. align-items:start keeps a card
@@ -197,8 +191,10 @@
     <div class="range-row" id="range-row">
       <button class="range-btn" data-minutes="60">1h</button>
       <button class="range-btn active" data-minutes="360">6h</button>
+      <button class="range-btn" data-minutes="720">12h</button>
       <button class="range-btn" data-minutes="1440">24h</button>
       <button class="range-btn" data-minutes="10080">7d</button>
+      <button class="range-btn" id="daily-btn" style="margin-left:auto;">Daily</button>
     </div>
     <div class="chart-grid" id="chart-grid">
       <div class="chart-block">
@@ -220,15 +216,10 @@
       </div>
       <svg id="time-axis" class="time-axis" aria-hidden="true"></svg>
     </div>
-    <div class="history-footer">
+    <div class="history-footer" id="history-footer">
       <span id="history-status" class="status"></span>
-      <span>
-        <button class="link-btn" id="daily-toggle" onclick="toggleDaily()">Daily summary</button>
-        <button class="link-btn" id="history-table-toggle" onclick="toggleHistoryTable()">View as table</button>
-      </span>
     </div>
     <div id="daily-wrap" style="display:none; overflow:auto;"></div>
-    <div id="history-table-wrap" style="display:none; max-height: 260px; overflow:auto;"></div>
   </div>
 
   <div class="card">
@@ -914,35 +905,6 @@ function renderAllCharts(samples) {
   });
 }
 
-function renderHistoryTable(samples) {
-  const wrap = document.getElementById('history-table-wrap');
-  if (wrap.style.display === 'none') return;  // don't bother building it while hidden
-  const rows = samples.slice().reverse().map(s => `
-    <tr>
-      <td>${new Date(s.ts * 1000).toLocaleString()}</td>
-      <td>${s.hr ?? ''}</td><td>${s.oxy ?? ''}</td>
-      <td>${s.move_val ?? ''}</td><td>${s.battery_vol ?? ''}</td>
-      <td>${WEAR[wearState(s)].label}</td>
-    </tr>`).join('');
-  wrap.innerHTML = `<table class="history-table">
-    <thead><tr><th>Time</th><th>HR</th><th>SpO2</th><th>Movement</th><th>Battery</th><th>Sock</th></tr></thead>
-    <tbody>${rows || '<tr><td colspan="6">no data in this range</td></tr>'}</tbody>
-  </table>`;
-}
-
-function toggleHistoryTable() {
-  const wrap = document.getElementById('history-table-wrap');
-  const btn = document.getElementById('history-table-toggle');
-  const showing = wrap.style.display !== 'none';
-  wrap.style.display = showing ? 'none' : 'block';
-  btn.textContent = showing ? 'View as table' : 'Hide table';
-  if (!showing) {
-    const daily = document.getElementById('daily-wrap');
-    if (daily.style.display !== 'none') toggleDaily();
-    renderHistoryTable(lastSamples);
-  }
-}
-
 const fmtHM = sec => `${Math.floor(sec / 3600)}h ${String(Math.round(sec % 3600 / 60)).padStart(2, '0')}m`;
 const fmtN = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
 
@@ -983,16 +945,14 @@ async function renderDaily() {
   }
 }
 
-function toggleDaily() {
-  const wrap = document.getElementById('daily-wrap');
-  const btn = document.getElementById('daily-toggle');
-  const showing = wrap.style.display !== 'none';
-  wrap.style.display = showing ? 'none' : 'block';
-  btn.textContent = showing ? 'Daily summary' : 'Hide summary';
-  if (!showing) {
-    // one table at a time: close the raw-sample table
-    const raw = document.getElementById('history-table-wrap');
-    if (raw.style.display !== 'none') toggleHistoryTable();
+// Daily replaces the charts (one or the other); a time-range button brings the charts back.
+function setDailyMode(on) {
+  document.getElementById('chart-grid').style.display = on ? 'none' : '';
+  document.getElementById('history-footer').style.display = on ? 'none' : '';
+  document.getElementById('daily-wrap').style.display = on ? 'block' : 'none';
+  document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+  if (on) {
+    document.getElementById('daily-btn').classList.add('active');
     renderDaily();
   }
 }
@@ -1006,7 +966,6 @@ async function loadHistory(minutes, { keepFrame = false } = {}) {
     const data = await api(`/api/history?minutes=${minutes}`);
     lastSamples = data.samples || [];
     renderAllCharts(lastSamples);
-    renderHistoryTable(lastSamples);
     const sampleCount = lastSamples.length;
     setStatus('history-status',
       sampleCount ? `${sampleCount} samples, updated ${new Date().toLocaleTimeString()}` : 'no samples yet in this range',
@@ -1021,7 +980,8 @@ async function loadHistory(minutes, { keepFrame = false } = {}) {
 document.getElementById('range-row').addEventListener('click', e => {
   const btn = e.target.closest('.range-btn');
   if (!btn) return;
-  document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+  if (btn.id === 'daily-btn') return setDailyMode(true);
+  setDailyMode(false);
   btn.classList.add('active');
   loadHistory(parseInt(btn.dataset.minutes, 10));
 });

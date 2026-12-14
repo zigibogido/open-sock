@@ -34,7 +34,7 @@ const samples = [row(3000), row(2910), row(2820, { move_val: 2 }),
                  row(1200, { hr: 0, oxy: 0, wear: 1, charge: 1 }), row(1110, { wear: 18 }), row(1020, { wear: 2 })];
 
 const run = new Function('document', 'setInterval', 'samples',
-  code + '\nrenderAllCharts(samples); lastSamples = samples; renderTiles(); renderHistoryTable(samples);');
+  code + '\nrenderAllCharts(samples); lastSamples = samples; renderTiles();');
 run(document, () => {}, samples);
 
 const paths = blocks[0].svg.kids.filter(k => k.tag === 'path');
