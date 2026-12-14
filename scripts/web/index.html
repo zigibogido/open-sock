@@ -102,7 +102,8 @@
   .chart-block h3 {
     font-size: 0.78rem; color: var(--muted); margin: 0 0 2px; font-weight: 500;
   }
-  .chart-svg-wrap { position: relative; height: 56px; opacity: 1; transition: opacity 0.15s; }
+  .chart-svg-wrap { position: relative; height: 130px; opacity: 1; transition: opacity 0.15s; }
+  .chart-block[data-metric=move_val] .chart-svg-wrap { height: 64px; }
   .chart-svg-wrap.refetching { opacity: 0.45; }
   .chart-svg-wrap svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .wear-band { display: block; width: 100%; height: 10px; }
@@ -122,6 +123,20 @@
   }
   .chart-tooltip .val { color: var(--text); font-weight: 700; }
   .chart-tooltip .lbl { color: var(--muted); margin-left: 4px; }
+  .dtiles { display: flex; gap: 10px; margin: 10px 0; }
+  .dtile { flex: 1; background: #1b1f29; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .dtile .dv { font-size: 1.25rem; font-weight: 700; }
+  .dtile .dl { font-size: 0.72rem; color: var(--muted); }
+  .drow { display: grid; grid-template-columns: 78px 1fr 52px 1fr 36px 40px; gap: 8px; align-items: center; font-size: 0.78rem; padding: 3px 0; }
+  .drow.dhead { color: var(--muted); font-size: 0.7rem; }
+  .dd { color: var(--muted); } .dn { text-align: right; font-variant-numeric: tabular-nums; }
+  .dox { color: var(--series-oxy); }
+  .dbar { position: relative; height: 10px; background: #1b1f29; border-radius: 5px; }
+  .drow.dhead .dbar { background: none; height: auto; }
+  .dbar i { position: absolute; top: 0; height: 100%; border-radius: 5px; display: block; }
+  .dw { left: 0; background: var(--ok); }
+  .dr { background: var(--series-hr); opacity: 0.55; }
+  .da { width: 3px; background: var(--text); border-radius: 2px; transform: translateX(-1px); }
   .history-footer { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
   .link-btn { background: none; border: none; color: var(--accent); font-size: 0.8rem; cursor: pointer; padding: 0; }
   table.history-table { width: 100%; border-collapse: collapse; font-size: 0.8rem; margin-top: 10px; }
@@ -212,7 +227,7 @@
         <button class="link-btn" id="history-table-toggle" onclick="toggleHistoryTable()">View as table</button>
       </span>
     </div>
-    <div id="daily-wrap" style="display:none; max-height: 260px; overflow:auto;"></div>
+    <div id="daily-wrap" style="display:none; overflow:auto;"></div>
     <div id="history-table-wrap" style="display:none; max-height: 260px; overflow:auto;"></div>
   </div>
 
@@ -636,8 +651,8 @@ async function loadCurrentSettings() {
 // chart -- see dataviz skill's "one axis" rule). Fixed domains for metrics
 // with a known physiological/percent range; auto for movement.
 const METRICS = {
-  hr:          { label: 'bpm', color: 'var(--series-hr)',       domain: [40, 200], zeroAsMissing: true },
-  oxy:         { label: '%',   color: 'var(--series-oxy)',      domain: [80, 100], zeroAsMissing: true },
+  hr:          { label: 'bpm', color: 'var(--series-hr)',       domain: 'fit', step: 10, minSpan: 40, zeroAsMissing: true },
+  oxy:         { label: '%',   color: 'var(--series-oxy)',      domain: 'fit', step: 2, minSpan: 6, maxCap: 100, zeroAsMissing: true },
   move_val:    { label: '',    color: 'var(--series-move)',     domain: 'auto',    zeroAsMissing: false, ticks: true },
 };
 
@@ -778,6 +793,19 @@ function renderMetricChart(block, samples, key, cfg) {
   if (cfg.domain === 'auto') {
     vMin = 0;
     vMax = Math.max(3, ...points.map(p => p.v));
+  } else if (cfg.domain === 'fit') {
+    // Zoom to the data (padded, snapped to a round step) so peaks and troughs fill the chart.
+    const vals = points.map(p => p.v);
+    const lo = Math.min(...vals), hi = Math.max(...vals), pad = (hi - lo) * 0.1;
+    vMin = Math.floor((lo - pad) / cfg.step) * cfg.step;
+    vMax = Math.ceil((hi + pad) / cfg.step) * cfg.step;
+    if (cfg.maxCap) vMax = Math.min(vMax, cfg.maxCap);
+    if (vMax - vMin < cfg.minSpan) {
+      const mid = (vMin + vMax) / 2;
+      vMin = Math.floor((mid - cfg.minSpan / 2) / cfg.step) * cfg.step;
+      vMax = vMin + cfg.minSpan;
+      if (cfg.maxCap && vMax > cfg.maxCap) { vMax = cfg.maxCap; vMin = vMax - cfg.minSpan; }
+    }
   } else {
     [vMin, vMax] = cfg.domain;
   }
@@ -922,14 +950,34 @@ async function renderDaily() {
   const wrap = document.getElementById('daily-wrap');
   try {
     const data = await api('/api/history/daily');
-    const rows = (data.days || []).slice().reverse().map(d => `
-      <tr><td>${d.day}</td><td>${fmtHM(d.worn_s)}</td>
-      <td>${fmtN(d.hr_avg)}</td><td>${d.hr_min ?? ''}–${d.hr_max ?? ''}</td>
-      <td>${fmtN(d.oxy_avg, 1)}</td><td>${d.oxy_min ?? ''}</td>
-      <td>${fmtHM(d.charge_s)}</td><td>${d.battery_min ?? ''}–${d.battery_max ?? ''}</td></tr>`).join('');
-    wrap.innerHTML = `<table class="history-table">
-      <thead><tr><th>Day (UTC)</th><th>Worn</th><th>HR avg</th><th>HR range</th><th>SpO2 avg</th><th>SpO2 min</th><th>Charging</th><th>Battery</th></tr></thead>
-      <tbody>${rows || '<tr><td colspan="8">no data yet</td></tr>'}</tbody></table>`;
+    const days = (data.days || []).slice(-14).reverse();      // newest first
+    const real = days.filter(d => d.worn_s > 0);               // days the sock was actually on
+    if (!real.length) { wrap.innerHTML = '<div class="status">no worn days yet</div>'; return; }
+    const mean = (arr) => arr.reduce((a, b) => a + b, 0) / arr.length;
+    const hrs = real.filter(d => d.hr_avg != null), ox = real.filter(d => d.oxy_avg != null);
+    // one shared HR scale so rows are comparable
+    const lo = Math.floor(Math.min(...hrs.map(d => d.hr_min)) / 10) * 10;
+    const hi = Math.ceil(Math.max(...hrs.map(d => d.hr_max)) / 10) * 10;
+    const pct = v => ((v - lo) / (hi - lo) * 100).toFixed(1);
+    const tile = (v, l) => `<div class="dtile"><div class="dv">${v}</div><div class="dl">${l}</div></div>`;
+    const rows = days.map(d => {
+      const day = new Date(d.day + 'T12:00:00Z').toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' });
+      const tip = `${d.day} UTC: worn ${fmtHM(d.worn_s)}, charging ${fmtHM(d.charge_s)}, battery ${d.battery_min}-${d.battery_max}%` +
+        (d.hr_avg != null ? `, HR ${d.hr_min}-${d.hr_max} (avg ${fmtN(d.hr_avg)}), SpO2 avg ${fmtN(d.oxy_avg, 1)} min ${d.oxy_min}` : '');
+      const hrBar = d.hr_avg == null ? '' :
+        `<i class="dr" style="left:${pct(d.hr_min)}%;width:${(pct(d.hr_max) - pct(d.hr_min))}%"></i><i class="da" style="left:${pct(d.hr_avg)}%"></i>`;
+      return `<div class="drow" title="${tip}"><span class="dd">${day}</span>
+        <span class="dbar"><i class="dw" style="width:${Math.min(100, d.worn_s / 864).toFixed(1)}%"></i></span><span class="dn">${fmtHM(d.worn_s)}</span>
+        <span class="dbar dhr">${hrBar}</span><span class="dn">${d.hr_avg == null ? '' : fmtN(d.hr_avg)}</span>
+        <span class="dn dox">${d.oxy_avg == null ? '' : fmtN(d.oxy_avg) + '%'}</span></div>`;
+    }).join('');
+    wrap.innerHTML = `<div class="dtiles">
+        ${tile(fmtHM(mean(real.map(d => d.worn_s))), 'worn per day')}
+        ${tile(hrs.length ? fmtN(mean(hrs.map(d => d.hr_avg))) + ' bpm' : '-', 'average heart rate')}
+        ${tile(ox.length ? fmtN(mean(ox.map(d => d.oxy_avg)), 1) + '%' : '-', 'average SpO2')}</div>
+      <div class="drow dhead"><span class="dd"></span><span class="dbar">Worn (of 24 h)</span><span class="dn"></span>
+        <span class="dbar">HR range ${lo}-${hi}, tick = avg</span><span class="dn">avg</span><span class="dn dox">SpO2</span></div>
+      ${rows}`;
   } catch (e) {
     wrap.textContent = e.message;
   }
