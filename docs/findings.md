@@ -52,6 +52,12 @@ Capture `work/PCAPdroid_11_Dec_16_16_28.pcap`; decode with `tools/decode_alerts_
 - Later, after a few nights: check what `wear_val`/sleep fields hold and what wear 16/18 mean, then a per-night summary table written before pruning.
 - Dashboard: tiles from the newest stored sample, sock-state band, time axis, gap = 3x median spacing. Tested against a stub DOM only (`tools/test_dashboard_history.mjs`), not viewed in a browser.
 
+## Wear states and daily stats (2026-12-14)
+- Data: `work/eufy_history.sqlite3`, 7489 samples, 12-05 to 12-14. HR mean steady 141-150, SpO2 97.6-98.3, no drift. Sock is on the charger about 21-06 UTC, worn about 07-20 UTC; worn 5.6-12.3 h/day.
+- `wear` as seen in 3503 (firmware `bbm_sock_parseHeartbeat` in `work/ghidra_out/eval.log`, plus the data): 0 = worn and reading (all HR rows); 1 = unworn, and the firmware also rewrites charging (heartbeat flag 0xd = 1/2) and state 3 ("Biology Fail") to 1 (no HR; `charge=1` on 1520 of 4584 rows); 2 = worn but no valid reading yet (the "wearless" timer; 87 flips 0<->2, 34 rows with HR).
+- `wear` 16 and 18 are not handled anywhere in the base firmware (only 1/2/3 act, other codes are silent). Pattern in the data fits `0x10` set on top of state 0 / 2 (16 = 0x10|0, 18 = 0x10|2): they flip 16<->18 (51 times) and 2->18, 18->0 within the same wear sessions, never carry HR, battery is lower (74-84), `wear_val` 0, and `params.md` already notes 3511 shows 16 when telemetry wear was 18. Hypothesis only: 0x10 is a sock-side "contact/signal not valid" bit. Not confirmed; would need a sock-side (BLE) capture while worn badly.
+- `history.py` now keeps a `daily_stats` table (UTC day: samples, worn_s, hr avg/min/max, oxy avg/min, charge_s, battery min/max) refreshed before each prune; prune now cuts at UTC midnight so a day is never summarised from partial data. `query_daily()` reads it. Dashboard: "Daily summary" toggle under the history charts (`GET /api/history/daily`, refreshes today first); closes the raw-sample table when opened. Stub-DOM test passes; not viewed in a browser.
+
 ## Next session (the user's list)
 1. **Final testing** of everything below that is not yet confirmed live.
 2. **Home Assistant integration.** `scripts/ha/mqtt_bridge.py` is a 59-line untested sketch (read-only, only

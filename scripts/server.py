@@ -134,6 +134,9 @@ class Handler(BaseHTTPRequestHandler):
             key, account = eufy_client._current_credentials()
             return self._send_json(200, {'ok': True, 'data': {
                 'enabled': enabled, 'port': port, 'paired': bool(key and account)}})
+        if self.path.split('?')[0] == '/api/history/daily':
+            history.summarize_days()  # include today, which the daily prune hasn't covered yet
+            return self._send_json(200, {'ok': True, 'data': {'days': history.query_daily(60)}})
         if self.path.startswith('/api/history'):
             from urllib.parse import urlsplit, parse_qs
             qs = parse_qs(urlsplit(self.path).query)

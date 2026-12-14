@@ -28,6 +28,15 @@ CREATE TABLE IF NOT EXISTS samples (
     rssi INTEGER
 );
 CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
+CREATE TABLE IF NOT EXISTS daily_stats (
+    day TEXT PRIMARY KEY,        -- UTC date, YYYY-MM-DD
+    samples INTEGER,
+    worn_s INTEGER,              -- seconds with wear 0 or 2 (gaps capped at 300 s)
+    hr_avg REAL, hr_min INTEGER, hr_max INTEGER,
+    oxy_avg REAL, oxy_min INTEGER,
+    charge_s INTEGER,            -- seconds with charge=1 (NULL-charge rows count as 0)
+    battery_min INTEGER, battery_max INTEGER
+);
 """
 
 # cmd 3503 fields stored per sample, in column order after ts. The ones after
@@ -79,10 +88,44 @@ def query_history(minutes: float) -> list:
     return [dict(zip(('ts',) + FIELDS, r)) for r in rows]
 
 
+def summarize_days(con=None):
+    """Writes/refreshes one daily_stats row per UTC day present in samples.
+    Run before pruning; prune_older_than cuts on a UTC midnight so a day is
+    never summarised from partial data."""
+    own = con is None
+    con = con or _connect()
+    try:
+        con.execute("""
+            INSERT OR REPLACE INTO daily_stats
+            SELECT date(ts,'unixepoch'), COUNT(*),
+                   CAST(SUM(CASE WHEN wear IN (0,2) THEN dt ELSE 0 END) AS INTEGER),
+                   AVG(CASE WHEN hr>0 THEN hr END), MIN(CASE WHEN hr>0 THEN hr END), MAX(CASE WHEN hr>0 THEN hr END),
+                   AVG(CASE WHEN oxy>0 THEN oxy END), MIN(CASE WHEN oxy>0 THEN oxy END),
+                   CAST(SUM(CASE WHEN charge=1 THEN dt ELSE 0 END) AS INTEGER),
+                   MIN(battery_vol), MAX(battery_vol)
+            FROM (SELECT *, MIN(300, COALESCE(LEAD(ts) OVER (ORDER BY ts) - ts, 0)) AS dt FROM samples)
+            GROUP BY 1""")
+        con.commit()
+    finally:
+        if own:
+            con.close()
+
+
+def query_daily(days: int = 60) -> list:
+    con = _connect()
+    try:
+        cur = con.execute('SELECT * FROM daily_stats ORDER BY day DESC LIMIT ?', (days,))
+        cols = [c[0] for c in cur.description]
+        return [dict(zip(cols, r)) for r in cur.fetchall()][::-1]
+    finally:
+        con.close()
+
+
 def prune_older_than(days: float = 30):
     con = _connect()
     try:
-        cutoff = time.time() - days * 86400
+        summarize_days(con)
+        cutoff = (time.time() - days * 86400) // 86400 * 86400  # UTC midnight
         con.execute('DELETE FROM samples WHERE ts < ?', (cutoff,))
         con.commit()
     finally:

@@ -207,8 +207,12 @@
     </div>
     <div class="history-footer">
       <span id="history-status" class="status"></span>
-      <button class="link-btn" id="history-table-toggle" onclick="toggleHistoryTable()">View as table</button>
+      <span>
+        <button class="link-btn" id="daily-toggle" onclick="toggleDaily()">Daily summary</button>
+        <button class="link-btn" id="history-table-toggle" onclick="toggleHistoryTable()">View as table</button>
+      </span>
     </div>
+    <div id="daily-wrap" style="display:none; max-height: 260px; overflow:auto;"></div>
     <div id="history-table-wrap" style="display:none; max-height: 260px; overflow:auto;"></div>
   </div>
 
@@ -904,7 +908,45 @@ function toggleHistoryTable() {
   const showing = wrap.style.display !== 'none';
   wrap.style.display = showing ? 'none' : 'block';
   btn.textContent = showing ? 'View as table' : 'Hide table';
-  if (!showing) renderHistoryTable(lastSamples);
+  if (!showing) {
+    const daily = document.getElementById('daily-wrap');
+    if (daily.style.display !== 'none') toggleDaily();
+    renderHistoryTable(lastSamples);
+  }
+}
+
+const fmtHM = sec => `${Math.floor(sec / 3600)}h ${String(Math.round(sec % 3600 / 60)).padStart(2, '0')}m`;
+const fmtN = (v, d = 0) => v == null ? '' : Number(v).toFixed(d);
+
+async function renderDaily() {
+  const wrap = document.getElementById('daily-wrap');
+  try {
+    const data = await api('/api/history/daily');
+    const rows = (data.days || []).slice().reverse().map(d => `
+      <tr><td>${d.day}</td><td>${fmtHM(d.worn_s)}</td>
+      <td>${fmtN(d.hr_avg)}</td><td>${d.hr_min ?? ''}–${d.hr_max ?? ''}</td>
+      <td>${fmtN(d.oxy_avg, 1)}</td><td>${d.oxy_min ?? ''}</td>
+      <td>${fmtHM(d.charge_s)}</td><td>${d.battery_min ?? ''}–${d.battery_max ?? ''}</td></tr>`).join('');
+    wrap.innerHTML = `<table class="history-table">
+      <thead><tr><th>Day (UTC)</th><th>Worn</th><th>HR avg</th><th>HR range</th><th>SpO2 avg</th><th>SpO2 min</th><th>Charging</th><th>Battery</th></tr></thead>
+      <tbody>${rows || '<tr><td colspan="8">no data yet</td></tr>'}</tbody></table>`;
+  } catch (e) {
+    wrap.textContent = e.message;
+  }
+}
+
+function toggleDaily() {
+  const wrap = document.getElementById('daily-wrap');
+  const btn = document.getElementById('daily-toggle');
+  const showing = wrap.style.display !== 'none';
+  wrap.style.display = showing ? 'none' : 'block';
+  btn.textContent = showing ? 'Daily summary' : 'Hide summary';
+  if (!showing) {
+    // one table at a time: close the raw-sample table
+    const raw = document.getElementById('history-table-wrap');
+    if (raw.style.display !== 'none') toggleHistoryTable();
+    renderDaily();
+  }
 }
 
 async function loadHistory(minutes, { keepFrame = false } = {}) {
