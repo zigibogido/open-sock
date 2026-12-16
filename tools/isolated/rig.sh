@@ -41,6 +41,8 @@ cmd_up() {
     set -- $r; ensure mangle I PREROUTING -i "$AP" -s "$BASE" -p "$1" --dport "$2" "${NEW[@]}" -j ACCEPT
   done
   ensure mangle I PREROUTING -i "$AP" -p udp --sport 68 --dport 67 "${NEW[@]}" -j ACCEPT   # DHCP
+  # the base pings its gateway every ~6 min; unanswered, it drops its session
+  ensure mangle I PREROUTING -i "$AP" -s "$BASE" -p icmp --icmp-type echo-request -j ACCEPT
   ensure mangle A PREROUTING -i "$AP" "${NEW[@]}" -j DROP
   command -v ip6tables >/dev/null && { ip6tables -t mangle -C PREROUTING -i "$AP" "${NEW[@]}" -j DROP 2>/dev/null \
     || run ip6tables -t mangle -A PREROUTING -i "$AP" "${NEW[@]}" -j DROP; }

@@ -2709,3 +2709,7 @@ Source: `hub_daemon.elf`; decompiles in `work/ghidra_out/sock_pass1.log`, `sock_
 - Entities: hr, oxy (unavailable when value is 0), move_val, rssi (dBm), signal_quality, battery_vol (mV), wear_val, wear code; binary: worn (wear 0/2), charging (charge 1). No percent battery exists in telemetry.
 - Env: `EUFY_MQTT_HOST/PORT/USER/PASSWORD` (user/password values in the server's open-sock `.env`, not in the repo).
 - Tested only against a fake client (discovery payloads, state/availability publishes, failed-connect path). Not yet run against the real broker or HA; Jinja templates unrendered.
+
+## Base ICMP gateway check + sleep-detail upload 404 (2026-12-16)
+- The base pings its gateway (10.10.10.1, local check, not Eufy) every ~6 min; unanswered, it drops its session. Fix on the Deepnest host: mangle PREROUTING ACCEPT for icmp echo-request from the base on the wlan iface, ahead of whatever drops it. Persist via `post-up`/`pre-down` iptables lines in the interface config. Verified: session now stays up past 6 min.
+- Cloud stub listener (8080) returned 404 for `/v2/hub/care/upload_sleep_detail_data`; sensor-record and check_hub were 200. Now stubbed in `scripts/cloud/cloud_server.py` (upload-only, no data parsed). Whether the missing history data was caused by this is unverified: the bridge reads telemetry over LAN, so likely unrelated; the base-side session drops from the ping are the more plausible cause.

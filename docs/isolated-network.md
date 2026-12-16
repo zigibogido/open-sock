@@ -157,6 +157,8 @@ for r in "-p tcp --dport 80" "-p tcp --dport 8080" "-p udp --dport 53" "-p udp -
   iptables -t mangle -A PREROUTING -i $AP -s $BASE $r -m conntrack --ctstate NEW -j ACCEPT
 done
 iptables -t mangle -A PREROUTING -i $AP -p udp --sport 68 --dport 67 -m conntrack --ctstate NEW -j ACCEPT   # DHCP
+# the base pings its gateway (the host) every ~6 min; the final DROP would eat it and the base drops its session
+iptables -t mangle -I PREROUTING 1 -i $AP -s $BASE -p icmp --icmp-type echo-request -j ACCEPT
 iptables -t mangle -A PREROUTING -i $AP -m conntrack --ctstate NEW -j DROP
 ip6tables -t mangle -A PREROUTING -i $AP -m conntrack --ctstate NEW -j DROP   # the base needs no IPv6
 ```
@@ -242,6 +244,7 @@ docker logs open-sock --since 10m 2>&1 | grep -E ' (400|404) |non-JSON'   # shou
 | Base reaches `check_hub` and then idles | It was answered `code 0` | Must be `code 20003` (the pairing responder does this) |
 | "Setup successful", but nothing reaches port 8080 | `as_domain` points somewhere the base can't reach | Set `EUFY_CLOUD_DOMAIN` to the AP-side address |
 | `no announce (f1 41)` / `no pong` | The base's high-port replies are dropped | `EUFY_LOCAL_PORT` plus the udp 32109 allow rule (mangle and INPUT) |
+| Base session drops every ~6 min, gaps in the data | The final mangle DROP eats the base's gateway ping (ICMP echo-request) | Add the icmp echo-request ACCEPT rule above (`rig.sh` ≥ rc44) |
 | `Address already in use` | Another process held the fixed port | Image ≥ `rc13` serialises this |
 | Sock: "ready to add" then "unable to add" | Cloud returned `404` for `bind_devs` | Image ≥ `rc13` |
 | Dashboard: `partial dump (37 params)` | The client's hello was a replayed ciphertext for another key | Image ≥ `rc17` |

@@ -46,6 +46,7 @@ STUB_PATHS = {
     '/v2/hub/upload_devs_params',
     '/v2/hub/upload_batch_devs_params',
     '/v2/event/hub/upload_sensor_record',  # event upload, seen as a 404 after a sock add
+    '/v2/hub/care/upload_sleep_detail_data',  # upload-only; seen as a 404 on the live base (2026-12-16)
 }
 
 
